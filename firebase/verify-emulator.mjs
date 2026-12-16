@@ -7,8 +7,6 @@ import {
 import {connectFunctionsEmulator, getFunctions, httpsCallable} from 'firebase/functions';
 
 const projectId = 'demo-bombast';
-const hostKey = process.env.BOMBAST_EMULATOR_HOST_KEY;
-assert.ok(hostKey, 'Set BOMBAST_EMULATOR_HOST_KEY to match the local Functions secret.');
 const apps = [];
 
 async function guest(label, authenticated = true) {
@@ -47,9 +45,8 @@ try {
   const [visitor, host, a, b, c, outsider] = await Promise.all([
     guest('unsigned', false), guest('host'), guest('guest-a'), guest('guest-b'), guest('guest-c'), guest('outsider'),
   ]);
-  await assert.rejects(visitor.call('create', {hostKey}), {code: 'functions/unauthenticated'});
-  await assert.rejects(outsider.call('create', {hostKey: 'invalid'}), {code: 'functions/permission-denied'});
-  const created = await host.call('create', {hostKey, count: 4, name: 'Host'});
+  await assert.rejects(visitor.call('create', {count: 4}), {code: 'functions/unauthenticated'});
+  const created = await host.call('create', {count: 4, name: 'Host'});
   const matchId = created.id;
   assert.equal(created.status, 'waiting');
   const seats = [host];
@@ -79,7 +76,7 @@ try {
   assert.equal(observed.view.round, 2);
   assert.deepEqual(observed.events.find(event => event.type === 'reveal').moves.map(move => move.to), corners);
   assert.deepEqual(observed.view.board, final.view.board);
-  console.log('Verified four seats, beta hosting, private Firestore feeds, reconnect, and one shared reveal.');
+  console.log('Verified match creation without a host key, four seats, private Firestore feeds, reconnect, and one shared reveal.');
 } finally {
   await Promise.all(apps.map(deleteApp));
 }

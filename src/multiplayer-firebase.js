@@ -18,27 +18,8 @@ if (emulator) {
   connectFunctionsEmulator(functions, '127.0.0.1', 5001);
 }
 const callMatch = httpsCallable(functions, 'bombastMatch');
-const hostStorageKey = `bombast-beta-host-${config.projectId}`;
-
-function readHostKey() {
-  const url = new URL(location.href);
-  const params = new URLSearchParams(url.hash.slice(1));
-  const key = params.get('beta');
-  try {
-    if (key) sessionStorage.setItem(hostStorageKey, key);
-    else return sessionStorage.getItem(hostStorageKey);
-  } catch { /* A newly opened beta link still works in restricted storage. */ }
-  if (key) {
-    params.delete('beta');
-    url.hash = params.toString();
-    history.replaceState(history.state, '', url);
-  }
-  return key;
-}
 
 export async function openFirebaseMatch(action, input) {
-  const hostKey = action === 'create' ? readHostKey() : undefined;
-  if (action === 'create' && !hostKey) throw Error('Open your Bombast beta host link to create a game.');
   await auth.authStateReady();
   const user = auth.currentUser ?? (await signInAnonymously(auth)).user;
   const storage = emulator ? sessionStorage : localStorage;
@@ -49,7 +30,6 @@ export async function openFirebaseMatch(action, input) {
   if (action === 'resume' && !previous.id) throw Error('There is no multiplayer game saved on this device.');
 
   const data = action === 'resume' ? {operation: 'read', matchId: previous.id} : {operation: action, ...input};
-  if (hostKey) data.hostKey = hostKey;
   const {data: match} = await callMatch(data);
   const inviteCode = match.inviteCode ?? (previous.id === match.id ? previous.inviteCode : null);
   try { storage.setItem(storageKey, JSON.stringify({id: match.id, inviteCode})); }
