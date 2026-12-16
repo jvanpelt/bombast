@@ -25,8 +25,12 @@ class BombastApp extends HTMLElement {
         <div class="game-menu-content">
           <header class="game-menu-heading">
             <h1 id="game-menu-title">Menu</h1>
-            <button type="button" data-action="close-menu" autofocus>Back to game</button>
+            <button type="button" data-action="close-menu" autofocus>Return to game</button>
           </header>
+          <div class="game-save">
+            <button type="button" data-action="save">Save current game</button>
+            <p class="menu-feedback" role="status"></p>
+          </div>
           <section class="game-preferences" aria-labelledby="game-preferences-title">
             <h2 id="game-preferences-title">Preferences</h2>
             <fieldset class="speed-control">
@@ -36,24 +40,24 @@ class BombastApp extends HTMLElement {
                 <span>${speed[0].toUpperCase() + speed.slice(1)}</span>
               </label>`).join('')}</div>
             </fieldset>
+            <p class="menu-feedback" role="status"></p>
           </section>
-          <button type="button" data-action="save">Save</button>
-          <p class="menu-feedback" role="status"></p>
         </div>
       </dialog>`;
     this.screen = this.querySelector('.screen');
     this.live = this.querySelector('[role="status"]');
     this.gameMenu = this.querySelector('#game-menu');
-    this.menuFeedback = this.gameMenu.querySelector('.menu-feedback');
+    this.saveFeedback = this.gameMenu.querySelector('.game-save .menu-feedback');
+    this.speedFeedback = this.gameMenu.querySelector('.game-preferences .menu-feedback');
     this.gameMenu.addEventListener('close', () => this.focusAfter(null, '[data-action="menu"]'));
     this.home();
     this.addEventListener('click', event => this.clicked(event));
     this.addEventListener('change', event => {
       if (event.target.name === 'game-speed') {
         this.gameSpeed = event.target.value;
-        this.menuFeedback.textContent = '';
+        this.speedFeedback.textContent = '';
         try { saveGameSpeed(this.gameSpeed); }
-        catch { this.menuFeedback.textContent = 'This browser could not remember your game speed.'; }
+        catch { this.speedFeedback.textContent = 'This browser could not remember your game speed.'; }
       } else {
         this.developer?.change(event, this);
       }
@@ -287,16 +291,16 @@ class BombastApp extends HTMLElement {
       this.render();
       this.screen.querySelector('[data-cell]:not(:disabled)')?.focus({preventScroll:true});
     } else if (action === 'menu') {
-      this.menuFeedback.textContent = '';
+      this.saveFeedback.textContent = '';
       this.gameMenu.showModal();
     } else if (action === 'close-menu') {
       this.gameMenu.close();
     } else if (action === 'save') {
       const saving = this.game;
-      this.menuFeedback.textContent = 'Saving…';
+      this.saveFeedback.textContent = 'Saving…';
       const saved = await this.persist();
       if (saving === this.game && this.gameMenu.open) {
-        this.menuFeedback.textContent = saved ? 'Game saved.' : 'This browser could not save the game.';
+        this.saveFeedback.textContent = saved ? 'Game saved.' : 'This browser could not save the game.';
       }
     } else if (action === 'dev' && this.developer) {
       this.developer.open = !this.developer.open;
