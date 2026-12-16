@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="231 -440.225 63 63">
-  <g transform="rotate(135 257.375 -402.5375)">
+  <g transform="rotate(90 262.5 -408.725) rotate(135 257.375 -402.5375)">
     <g>
       <polygon points="240.4 -416.8 254.5 -431 259.2 -420 251.4 -412.2 240.4 -416.8" fill="#e58525" />
       <circle cx="259.4" cy="-409.8" r="11.9" fill="#e58525" />
