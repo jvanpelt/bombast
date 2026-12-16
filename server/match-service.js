@@ -8,6 +8,8 @@ const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_PLAYER_COUNT = 2;
 const MATCH_ID = /^[a-f0-9]{32}$/;
 const INVITE_CODE = /^([a-f0-9]{32})\.([a-f0-9]{48})$/;
+const JOIN_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const JOIN_CODE = /^[0-9A-HJKMNP-TV-Z]{12}$/;
 const inviteDigest = token => createHash('sha256').update(token).digest('hex');
 
 export class MatchError extends Error {
@@ -84,32 +86,38 @@ export function createMatchService(store, {now = Date.now} = {}) {
       const member = {uid, name: playerName(name, 0), lastAction: null};
       const id = randomBytes(16).toString('hex');
       const token = randomBytes(24).toString('hex');
+      const joinCode = Array.from(randomBytes(12), byte => JOIN_ALPHABET[byte & 31]).join('');
+      const joinDigest = inviteDigest(joinCode);
       const inviteExpiresAt = now() + INVITE_LIFETIME_MS;
       const match = {
-        count, members: [member], inviteDigest: inviteDigest(token), inviteExpiresAt,
+        count, members: [member], inviteDigest: inviteDigest(token), joinDigest, inviteExpiresAt,
         state: null, revision: 0, lastEvents: [],
       };
       await store.create(id, match);
-      return {...matchView(id, match, 0), inviteCode: `${id}.${token}`, inviteExpiresAt};
+      return {...matchView(id, match, 0), inviteCode: `${id}.${token}`,
+        joinCode: joinCode.match(/.{4}/g).join('-'), inviteExpiresAt};
     },
 
     async join(uid, code, name) {
       requireIdentity(uid);
-      const invite = typeof code === 'string' && INVITE_CODE.exec(code);
-      if (!invite) throw new MatchError('not-found', 'Invite unavailable.');
-      const [, id, token] = invite;
-      const digest = inviteDigest(token);
+      const input = typeof code === 'string' ? code.trim() : '';
+      const invite = INVITE_CODE.exec(input.toLowerCase());
+      const short = input.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
+      const digest = invite ? inviteDigest(invite[2]) : JOIN_CODE.test(short) && inviteDigest(short);
+      const id = invite?.[1] ?? (digest && await store.findInvite(digest));
+      const invalid = () => new MatchError('not-found', 'Invite not found. Check the code or ask the host for a fresh invite.');
+      if (!id) throw invalid();
       const randomKey = randomBytes(32).toString('hex');
       return store.transact(id, match => {
-        if (match?.inviteDigest !== digest) {
-          throw new MatchError('not-found', 'Invite unavailable.');
-        }
+        if (match?.[invite ? 'inviteDigest' : 'joinDigest'] !== digest) throw invalid();
         const seat = match.members.findIndex(member => member.uid === uid);
         if (seat > 0) return {value: matchView(id, match, seat)};
         const count = match.count ?? DEFAULT_PLAYER_COUNT;
-        if (seat === 0 || match.members.length >= count || match.inviteExpiresAt <= now()) {
-          throw new MatchError('not-found', 'Invite unavailable.');
-        }
+        if (seat === 0) throw new MatchError('failed-precondition',
+          'This browser already hosts this game. Use another browser profile or device to join as a guest.');
+        if (match.members.length >= count) throw new MatchError('failed-precondition', 'This game is full.');
+        if (match.inviteExpiresAt <= now()) throw new MatchError('failed-precondition',
+          'This invite has expired. Ask the host to start a new game.');
         const nextSeat = match.members.length;
         const members = [...match.members, {uid, name: playerName(name, nextSeat), lastAction: null}];
         const state = members.length === count ? newGame({count, seed: 0, randomKey}) : null;

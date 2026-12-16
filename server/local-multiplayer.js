@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto';
 import {EventEmitter} from 'node:events';
-import {createMatchService, MatchError} from './match-service.js';
+import {createMatchService, MatchError, matchView} from './match-service.js';
 
 const STATUS = {'invalid-argument': 400, 'unauthenticated': 401, 'not-found': 404, 'failed-precondition': 409};
 
@@ -29,45 +29,51 @@ export function localMultiplayer() {
     name: 'bombast-local-multiplayer',
     configureServer(server) {
       const matches = new Map();
+      const invites = new Map();
       const sessions = new Map();
       const changes = new EventEmitter();
       const service = createMatchService({
-        create: (id, match) => matches.set(id, structuredClone(match)),
-        read: id => structuredClone(matches.get(id)),
+        create(id, match) {
+          if (invites.has(match.joinDigest)) throw Error('Duplicate join code.');
+          invites.set(match.joinDigest, id);
+          matches.set(id, [structuredClone(match)]);
+        },
+        findInvite: digest => invites.get(digest),
+        read: id => structuredClone(matches.get(id)?.at(-1)),
         transact(id, update) {
-          const {next, value} = update(structuredClone(matches.get(id)));
+          const revisions = matches.get(id);
+          const {next, value} = update(structuredClone(revisions?.at(-1)));
           if (next) {
-            matches.set(id, structuredClone(next));
+            revisions.push(structuredClone(next));
             changes.emit(id);
           }
           return value;
         },
       });
 
-      async function watch(uid, id, response) {
-        await service.read(uid, id);
+      async function watch(uid, id, after, response) {
+        const {seat} = await service.read(uid, id);
         if (response.destroyed) return;
         response.writeHead(200, {
           'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
         });
-        let lastRevision = -1;
-        const send = async () => {
-          try {
-            const match = await service.read(uid, id);
-            if (response.destroyed || match.revision <= lastRevision) return;
+        response.flushHeaders();
+        let lastRevision = after;
+        const send = () => {
+          if (response.destroyed) return;
+          for (const match of matches.get(id).slice(lastRevision + 1)) {
             lastRevision = match.revision;
-            response.write(`${JSON.stringify(match)}\n`);
-          } catch {
-            response.end();
+            if (match.members[seat]) response.write(`${JSON.stringify(matchView(id, match, seat))}\n`);
           }
         };
         changes.on(id, send);
         response.once('close', () => changes.off(id, send));
-        await send();
+        send();
       }
 
       server.middlewares.use('/__bombast', async (request, response) => {
-        const [, route, id] = request.url.split('?')[0].split('/');
+        const url = new URL(request.url, 'http://localhost');
+        const [, route, id] = url.pathname.split('/');
         const method = request.method;
         try {
           if (method === 'POST' && request.headers['content-type'] !== 'application/json') {
@@ -81,8 +87,18 @@ export function localMultiplayer() {
 
           const uid = sessions.get(request.headers.authorization?.replace(/^Bearer /, ''));
           if (!uid) throw new MatchError('unauthenticated', 'This preview session has expired.');
-          if (method === 'GET' && route === 'watch') return await watch(uid, id, response);
-          if (method === 'GET' && route === 'read') return reply(response, 200, await service.read(uid, id));
+          if (method === 'GET' && route === 'watch') {
+            const after = Number(url.searchParams.get('after') ?? -1);
+            if (!Number.isSafeInteger(after) || after < -1) throw new MatchError('invalid-argument', 'Invalid revision.');
+            return await watch(uid, id, after, response);
+          }
+          if (method === 'GET' && route === 'read') {
+            const match = await service.read(uid, id);
+            if (!url.searchParams.has('revision')) return reply(response, 200, match);
+            const historical = matches.get(id)[Number(url.searchParams.get('revision'))];
+            if (!historical?.members?.[match.seat]) throw new MatchError('not-found', 'Match revision not found.');
+            return reply(response, 200, matchView(id, historical, match.seat));
+          }
           if (method === 'POST') {
             const body = await jsonBody(request);
             if (route === 'create') return reply(response, 201, await service.create(uid, body.name, body.count));

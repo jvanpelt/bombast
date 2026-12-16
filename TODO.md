@@ -2,13 +2,17 @@
 
 ## Multiplayer
 
-- [ ] Play unseen rounds when a player opens an async match. Once both players commit, save the starting board and ordered events needed to show moves, dice, and card effects. Track playback progress per player so a returning player can catch up in order.
+- [x] Replay unseen multiplayer actions in order on resume. Remember the last completed playback revision in the player's browser.
 - [ ] Test async catch-up on separate devices. Cover reopening after one or more rounds, reconnecting during playback, and pausing for a Portal, Mind Control, or placement choice before continuing.
-- [ ] Playtest private live matches with two to four players. Check invite links, near-simultaneous commits, move privacy before reveal, rejoining mid-round, and consistent results across devices.
+- [ ] Playtest private live matches with two to four players. Check invite links and manual codes, near-simultaneous commits, move privacy before reveal, rejoining mid-round, and consistent results across devices.
 
 ## Home screen
 
 - [ ] Replace the Mode and Total players dropdowns with visible, touch-friendly choices. Make the selected mode and player count clear and keep both controls keyboard accessible.
+
+## Preferences
+
+- [ ] Add Light, Dark, and System appearance options. Follow the device theme by default and remember the player's override across sessions.
 
 ## Computer opponents
 

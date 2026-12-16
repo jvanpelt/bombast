@@ -2,6 +2,7 @@ import {matchView} from './match-service.js';
 
 export function createFirestoreMatchStore(db) {
   const privateMatch = id => db.doc(`privateMatches/${id}`);
+  const invite = digest => db.doc(`matchInvites/${digest}`);
 
   function publish(transaction, id, match) {
     for (const [seat, {uid}] of match.members.entries()) {
@@ -14,8 +15,13 @@ export function createFirestoreMatchStore(db) {
     async create(id, match) {
       await db.runTransaction(async transaction => {
         transaction.create(privateMatch(id), match);
+        transaction.create(invite(match.joinDigest), {id});
         publish(transaction, id, match);
       });
+    },
+
+    async findInvite(digest) {
+      return (await invite(digest).get()).data()?.id;
     },
 
     async read(id) {

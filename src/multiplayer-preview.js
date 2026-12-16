@@ -1,4 +1,4 @@
-import {inviteLink, matchCommand} from './multiplayer-client.js';
+import {inviteLink, matchCommand, matchStorage} from './multiplayer-client.js';
 
 const STORAGE_KEY = 'bombast-multiplayer-preview';
 
@@ -28,11 +28,6 @@ async function newToken() {
   return (await response.json()).token;
 }
 
-function session() {
-  try { return JSON.parse(sessionStorage.getItem(STORAGE_KEY)) ?? {}; }
-  catch { return {}; }
-}
-
 async function streamMatches(response, publish) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -51,7 +46,8 @@ async function streamMatches(response, publish) {
 }
 
 export async function openMultiplayerPreview(action, data) {
-  const previous = session();
+  const saved = matchStorage(sessionStorage, STORAGE_KEY);
+  const previous = saved.last;
   let token = previous.token;
   let response;
   if (action === 'resume') {
@@ -67,21 +63,33 @@ export async function openMultiplayerPreview(action, data) {
       response = await request(action, {token, data});
     }
   }
-  const match = await response.json();
-  const inviteCode = match.inviteCode ?? (previous.id === match.id ? previous.inviteCode : null);
-  try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify({token, id: match.id, inviteCode})); }
-  catch { /* The match can still run without refresh support. */ }
+  const latest = await response.json();
+  const priorInvite = latest.id === previous.id ? previous : {};
+  const inviteCode = latest.inviteCode ?? priorInvite.inviteCode;
+  const joinCode = latest.joinCode ?? priorInvite.joinCode;
+  const seen = saved.seen(latest.id);
+  const catchingUp = seen !== null && seen < latest.revision;
+  const match = catchingUp ? await (await request(`read/${latest.id}?revision=${seen}`, {token})).json() : latest;
   const controller = new AbortController();
 
   return {
     match,
     invite: inviteLink(inviteCode),
+    joinCode,
+    catchingUp,
+    remember() { saved.saveLast(latest, {token, inviteCode, joinCode}); },
+    finish(revision) { saved.finish(latest.id, revision); },
     async watch(publish, connectionChanged) {
+      let revision = match.revision;
       while (!controller.signal.aborted) {
         try {
-          const updates = await request(`watch/${match.id}`, {token, signal: controller.signal});
-          connectionChanged('');
-          await streamMatches(updates, publish);
+          const updates = await request(`watch/${match.id}?after=${revision}`, {token, signal: controller.signal});
+          if (revision >= latest.revision) connectionChanged('');
+          await streamMatches(updates, update => {
+            revision = update.revision;
+            publish(update);
+            if (revision >= latest.revision) connectionChanged('');
+          });
         } catch (error) {
           if (controller.signal.aborted) return;
           if (error instanceof PreviewError) {

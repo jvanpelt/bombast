@@ -1,9 +1,10 @@
 import {distance} from './engine.js';
-import {actionBanner, escape, screenDialog} from './components.js';
+import {actionBanner, cardKey, escape, screenDialog} from './components.js';
 import {animateBeat, captureMotionOrigins} from './effects.js';
 import {buildPlayback} from './playback.js';
 import {coordinates, describeEvent} from './game-log.js';
 import {localView, nextActor, playLocal, startLocal} from './local-game.js';
+import {inviteInput} from './multiplayer-client.js';
 import {GAME_SPEEDS, MAX_PLAYER_NAME_LENGTH, loadGameSpeed, loadPlayerName, saveGameSpeed, savePlayerName} from './preferences.js';
 import {resumeLocal, saveLocal} from './storage.js';
 
@@ -29,6 +30,18 @@ class BombastApp extends HTMLElement {
   matchLog = [];
   connectionMessage = '';
   sending = false;
+  onInviteChange = () => {
+    if (this.inviteCode !== null) this.home();
+  };
+  onVisibilityChange = () => {
+    if (!this.match || !this.playback) return;
+    if (document.hidden) {
+      clearTimeout(this.playback.timer);
+      this.playback.timer = null;
+    } else if (this.playback.timer === null) {
+      this.presentFrame();
+    }
+  };
 
   connectedCallback() {
     this.gameSpeed = loadGameSpeed();
@@ -59,13 +72,16 @@ class BombastApp extends HTMLElement {
             <p class="menu-feedback speed-feedback" role="status"></p>
           </section>
           <div class="menu-actions">
+            <button data-action="card-key" aria-haspopup="dialog" aria-controls="card-key">Card key</button>
             <button data-action="home">Home</button>
             ${TEST_BUILD ? '<button data-action="dev" aria-haspopup="dialog" aria-controls="game-developer" hidden>Developer mode</button>' : ''}
           </div>
-          <div class="menu-history"></div>`)}`;
+          <div class="menu-history"></div>`)}
+      ${screenDialog('card-key', 'Card key', cardKey(), 'Back to menu')}`;
     this.screen = this.querySelector('.screen');
     this.live = this.querySelector('[role="status"]');
     this.gameMenu = this.querySelector('#game-menu');
+    this.cardKeyDialog = this.querySelector('#card-key');
     this.saveFeedback = this.gameMenu.querySelector('.game-save .menu-feedback');
     this.speedFeedback = this.gameMenu.querySelector('.speed-feedback');
     this.nameForm = this.gameMenu.querySelector('.name-control');
@@ -78,7 +94,17 @@ class BombastApp extends HTMLElement {
       this.setPlayerName();
     });
     this.home();
+    window.addEventListener('hashchange', this.onInviteChange);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.addEventListener('click', event => this.clicked(event));
+    this.screen.addEventListener('submit', event => {
+      if (event.target.id !== 'join-game') return;
+      event.preventDefault();
+      const form = event.target;
+      const code = inviteInput(form.querySelector('#join-code').value);
+      const name = form.querySelector('#join-name').value;
+      void this.connectMultiplayer('join', {code, name}, form.querySelector('button[type="submit"]'));
+    });
     this.addEventListener('change', event => {
       if (event.target.name === 'game-speed') {
         this.gameSpeed = event.target.value;
@@ -101,28 +127,34 @@ class BombastApp extends HTMLElement {
   }
 
   disconnectedCallback() {
+    window.removeEventListener('hashchange', this.onInviteChange);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.stopPlayback();
     this.stopMultiplayer();
   }
 
-  home() {
+  home(join = false) {
     this.stopPlayback();
     this.stopMultiplayer();
+    this.cardKeyDialog.close();
     this.gameMenu.close();
     this.devDialog?.close();
     this.generation++;
     this.game = null;
     this.handoff = false;
-    if (this.inviteCode) {
-      this.screen.innerHTML = `<main class="home"><div class="menu">
+    if (MULTIPLAYER && (join || this.inviteCode !== null)) {
+      this.screen.innerHTML = `<main class="home"><form class="menu" id="join-game">
         <h2>Join multiplayer game</h2>
+        <label for="join-code">Invite code or link</label>
+        <input id="join-code" type="text" required autocomplete="off" autocapitalize="characters" spellcheck="false"
+          value="${escape(this.inviteCode ?? '')}">
         <label for="join-name">Player name</label>
         <input id="join-name" type="text" autocomplete="nickname" maxlength="${MAX_PLAYER_NAME_LENGTH}"
           value="${escape(this.playerName)}">
-        <button class="primary" data-action="join-multiplayer">Join game</button>
-        <button data-action="home">Home</button>
+        <button class="primary" type="submit">Join game</button>
+        <button type="button" data-action="home">Home</button>
         <p class="home-notice" role="status"></p>
-      </div></main>`;
+      </form></main>`;
       return;
     }
     this.screen.innerHTML = `<main class="home">
@@ -139,7 +171,8 @@ class BombastApp extends HTMLElement {
         <label>Total players <select id="count"><option>2</option><option>3</option><option selected>4</option></select></label>
         <button class="primary" data-action="start">Start game</button>
         <button data-action="resume">Resume last game</button>
-        ${MULTIPLAYER ? '<button data-action="resume-multiplayer">Resume multiplayer game</button>' : ''}
+        ${MULTIPLAYER ? `<button data-action="open-join">Join multiplayer game</button>
+          <button data-action="resume-multiplayer">Resume multiplayer game</button>` : ''}
         <p class="home-notice" role="status"></p>
       </div>
     </main>`;
@@ -150,11 +183,11 @@ class BombastApp extends HTMLElement {
   }
 
   get inviteCode() {
-    return MULTIPLAYER && new URLSearchParams(location.hash.slice(1)).get('join');
+    return MULTIPLAYER ? new URLSearchParams(location.hash.slice(1)).get('join') : null;
   }
 
   clearInvite() {
-    if (this.inviteCode) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+    if (this.inviteCode !== null) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
   }
 
   currentView() {
@@ -168,6 +201,7 @@ class BombastApp extends HTMLElement {
   load(game, message = '') {
     this.stopPlayback();
     this.stopMultiplayer();
+    this.cardKeyDialog.close();
     this.gameMenu.close();
     this.devDialog?.close();
     this.menuHistory.replaceChildren();
@@ -328,7 +362,7 @@ class BombastApp extends HTMLElement {
   }
 
   async connectMultiplayer(action, data, button) {
-    if (!MULTIPLAYER) return;
+    if (!MULTIPLAYER || button.disabled) return;
     const generation = ++this.generation;
     const notice = this.screen.querySelector('.home-notice');
     button.disabled = true;
@@ -346,6 +380,8 @@ class BombastApp extends HTMLElement {
       this.multiplayer = connection;
       this.menuHistory.replaceChildren();
       this.clearInvite();
+      connection.remember();
+      this.connectionMessage = connection.catchingUp ? 'Catching up…' : 'Connecting to multiplayer…';
       this.updateMatch(connection.match);
       void connection.watch(match => {
         if (this.multiplayer === connection) this.updateMatch(match);
@@ -356,7 +392,10 @@ class BombastApp extends HTMLElement {
       });
     } catch (error) {
       if (generation === this.generation) {
-        notice.textContent = error.message;
+        const message = error.message.replace(/\s*\[\d{3}\]$/, '');
+        notice.textContent = action === 'join' && ['Invite unavailable.', 'Not Found', ''].includes(message)
+          ? 'Invite not found. Check the code or ask the host for a fresh invite.'
+          : message;
         button.disabled = false;
       }
     }
@@ -374,12 +413,15 @@ class BombastApp extends HTMLElement {
 
   renderWaiting() {
     const {players, count} = this.match;
-    const invite = this.multiplayer.invite;
+    const {invite, joinCode} = this.multiplayer;
     const focused = document.activeElement?.dataset.action;
     this.screen.innerHTML = `<main class="home"><div class="menu">
       <h2>Waiting for players</h2>
       <p role="status">${players.length} of ${count} players joined</p>
       <ul class="match-roster">${players.map(name => `<li>${escape(name)}</li>`).join('')}</ul>
+      ${joinCode ? `<label for="match-code">Invite code</label>
+        <input id="match-code" readonly value="${escape(joinCode)}">
+        <button data-action="copy-code">Copy invite code</button>` : ''}
       ${invite ? `<label for="match-invite">Invite link</label>
         <input id="match-invite" readonly value="${escape(invite)}">
         <button class="primary" data-action="copy-invite">Copy invite link</button>` : ''}
@@ -420,8 +462,13 @@ class BombastApp extends HTMLElement {
           continue;
         }
       }
-      this.render();
+      this.finishRevision();
     }
+  }
+
+  finishRevision() {
+    this.render();
+    if (this.match) this.multiplayer.finish(this.match.revision);
   }
 
   async playMultiplayer() {
@@ -479,22 +526,27 @@ class BombastApp extends HTMLElement {
       else this.load(startLocal({count, mode, playerName: this.playerName}));
       return;
     }
-    if (MULTIPLAYER && action === 'join-multiplayer') {
-      await this.connectMultiplayer('join', {code: this.inviteCode, name: this.querySelector('#join-name').value}, button);
+    if (MULTIPLAYER && action === 'open-join') {
+      this.home(true);
+      this.screen.querySelector('#join-code').focus();
       return;
     }
     if (MULTIPLAYER && action === 'resume-multiplayer') {
       await this.connectMultiplayer('resume', undefined, button);
       return;
     }
-    if (MULTIPLAYER && action === 'copy-invite' && this.multiplayer?.invite) {
+    if (MULTIPLAYER && (action === 'copy-invite' || action === 'copy-code')) {
+      const copyingCode = action === 'copy-code';
+      const input = this.screen.querySelector(copyingCode ? '#match-code' : '#match-invite');
+      const kind = copyingCode ? 'code' : 'link';
+      if (!input) return;
       const notice = this.screen.querySelector('.home-notice');
       try {
-        await navigator.clipboard.writeText(this.multiplayer.invite);
-        notice.textContent = 'Invite link copied.';
+        await navigator.clipboard.writeText(input.value);
+        notice.textContent = `Invite ${kind} copied.`;
       } catch {
-        this.screen.querySelector('#match-invite')?.select();
-        notice.textContent = 'Copy the selected link.';
+        input.select();
+        notice.textContent = `Copy the selected ${kind}.`;
       }
       return;
     }
@@ -512,6 +564,11 @@ class BombastApp extends HTMLElement {
     }
     if (action === 'close-dialog') {
       button.closest('dialog').close();
+      return;
+    }
+    if (action === 'card-key' && this.gameMenu.open) {
+      this.cardKeyDialog.showModal();
+      this.cardKeyDialog.scrollTop = 0;
       return;
     }
     if ((!this.game && !this.match?.view) || this.playback) return;
@@ -576,7 +633,7 @@ class BombastApp extends HTMLElement {
 
   beginPlayback(frames) {
     if (!frames.length) {
-      this.render();
+      this.finishRevision();
       return;
     }
     this.playback = {
@@ -593,10 +650,11 @@ class BombastApp extends HTMLElement {
 
   presentFrame() {
     const playback = this.playback;
+    if (this.match && document.hidden) return;
     const frame = playback.frames[playback.index];
     if (!frame) {
       this.stopPlayback();
-      this.render();
+      this.finishRevision();
       if (playback.moveFocus && !this.handoff && document.activeElement === document.body) {
         this.focusAfter(null, this.currentView().choice ? '.tile.legal' : '[data-action="play"], [data-action="rematch"]');
       }
@@ -607,6 +665,8 @@ class BombastApp extends HTMLElement {
     this.render();
     playback.timer = setTimeout(() => {
       if (this.playback !== playback) return;
+      playback.timer = null;
+      if (this.match && document.hidden) return;
       playback.index++;
       this.presentFrame();
     }, frame.duration);

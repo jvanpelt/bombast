@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createFirestoreMatchStore} from '../server/firestore-match-store.js';
 import {createMatchService} from '../server/match-service.js';
+import {buildPlayback} from '../src/playback.js';
 
 function testDatabase() {
   const documents = new Map();
@@ -75,7 +76,7 @@ test('an invite seats one guest, rejects other identities, and supports retry', 
   assert.ok(!JSON.stringify(stored).includes(host.inviteCode.split('.')[1]));
   await assert.rejects(service.read(null, host.id), {code: 'unauthenticated'});
   await assert.rejects(service.read('uninvited', host.id), {code: 'not-found'});
-  await assert.rejects(service.join('host-uid', host.inviteCode), {code: 'not-found'});
+  await assert.rejects(service.join('host-uid', host.inviteCode), /already hosts this game/);
   await assert.rejects(service.submit('host-uid', host.id, commit('early', 0)), {code: 'failed-precondition'});
 
   const guest = await service.join('guest-uid', host.inviteCode, 'Flint');
@@ -84,7 +85,7 @@ test('an invite seats one guest, rejects other identities, and supports retry', 
   assert.deepEqual(guest.view.players.map(player => player.name), ['Pip', 'Flint']);
   assert.deepEqual(await service.join('guest-uid', host.inviteCode), guest);
   assert.ok(!JSON.stringify(guest).includes('-uid'));
-  await assert.rejects(service.join('other-uid', host.inviteCode), {code: 'not-found'});
+  await assert.rejects(service.join('other-uid', host.inviteCode), /game is full/);
   await assert.rejects(service.submit('other-uid', host.id, commit('outsider', 0)), {code: 'not-found'});
 });
 
@@ -93,7 +94,7 @@ test('expired invites cannot be redeemed and simultaneous guests cannot claim th
   const {service} = fixture({now: () => time});
   const old = await service.create('host-uid');
   time = old.inviteExpiresAt;
-  await assert.rejects(service.join('guest-uid', old.inviteCode), {code: 'not-found'});
+  await assert.rejects(service.join('guest-uid', old.joinCode), /invite has expired/);
 
   const host = await service.create('host-uid');
   const results = await Promise.allSettled([
@@ -101,7 +102,7 @@ test('expired invites cannot be redeemed and simultaneous guests cannot claim th
     service.join('second-uid', host.inviteCode),
   ]);
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
-  assert.equal(results.find(result => result.status === 'rejected').reason.code, 'not-found');
+  assert.match(results.find(result => result.status === 'rejected').reason.message, /game is full/);
 });
 
 test('the host sets the player count and a three-player match waits for its last seat', async () => {
@@ -110,7 +111,10 @@ test('the host sets the player count and a three-player match waits for its last
     await assert.rejects(service.create('host-uid', 'Pip', count), {code: 'invalid-argument'});
   }
   const host = await service.create('host-uid', 'Pip', 3);
-  const first = await service.join('first-uid', host.inviteCode);
+  assert.match(host.joinCode, /^[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2}$/);
+  assert.ok(!JSON.stringify(await service.read('host-uid', host.id)).includes(host.joinCode));
+  await assert.rejects(service.join('second-uid', 'this is wrong'), {code: 'not-found'});
+  const first = await service.join('first-uid', host.joinCode.toLowerCase().replaceAll('-', ' '));
   assert.equal(first.count, 3);
   assert.equal(first.status, 'waiting');
   assert.equal(first.view, null);
@@ -118,6 +122,7 @@ test('the host sets the player count and a three-player match waits for its last
   assert.deepEqual(await service.join('first-uid', host.inviteCode), first);
   await assert.rejects(service.submit('first-uid', host.id, commit('too-early', 48)), {code: 'failed-precondition'});
   const second = await service.join('second-uid', host.inviteCode);
+  assert.deepEqual(await service.join('second-uid', host.joinCode), second);
   assert.equal(second.status, 'playing');
   assert.deepEqual(second.view.players.map(player => player.pos), [0, 48, 6]);
   assert.equal((await service.read('host-uid', host.id)).status, 'playing');
@@ -127,16 +132,17 @@ test('the same invite fills exactly three guest seats even with concurrent joins
   const {service} = fixture();
   const host = await service.create('host-uid', 'Pip', 4);
   const uids = ['first-uid', 'second-uid', 'first-uid', 'third-uid', 'fourth-uid'];
-  const results = await Promise.allSettled(uids.map(uid => service.join(uid, host.inviteCode)));
+  const results = await Promise.allSettled(uids.map((uid, index) =>
+    service.join(uid, index % 2 ? host.inviteCode : host.joinCode)));
   const joined = results.filter(result => result.status === 'fulfilled');
   assert.deepEqual([...new Set(joined.map(result => result.value.seat))].sort(), [1, 2, 3]);
   assert.equal(results[0].value.seat, results[2].value.seat);
   assert.equal(results.filter(result => result.status === 'rejected').length, 1);
-  assert.equal(results.find(result => result.status === 'rejected').reason.code, 'not-found');
+  assert.match(results.find(result => result.status === 'rejected').reason.message, /game is full/);
   const ready = await service.read('host-uid', host.id);
   assert.equal(ready.revision, 3);
   assert.deepEqual(ready.view.players.map(player => player.pos), [0, 48, 6, 42]);
-  await assert.rejects(service.join('late-uid', host.inviteCode), {code: 'not-found'});
+  await assert.rejects(service.join('late-uid', host.inviteCode), /game is full/);
 });
 
 test('a four-player round reveals together and the next round waits only for survivors', async () => {
@@ -239,4 +245,35 @@ test('pending choices survive a reconnect and only the acting seat can play them
   const resolved = await reconnected.submit('host-uid', id, action);
   assert.equal(resolved.view.players[0].pos, 20);
   assert.equal(resolved.view.round, 2);
+});
+
+test('missed revisions replay Mind Control before the owner resumes its pending choice', async () => {
+  const {db, service, store} = fixture();
+  const id = await start(service);
+  await store.transact(id, match => {
+    match.state.board.fill(null);
+    match.state.board[1] = 'control';
+    match.state.board[47] = 'health';
+    return {next: match};
+  });
+
+  const before = await service.submit('host-uid', id, commit('control-move', 1));
+  const guest = await service.submit('guest-uid', id, commit('stay', 48));
+  const revision = async (uid, number) => (await db.doc(`matchFeeds/${uid}/matches/${id}/updates/${number}`).get()).data();
+  const owner = await revision('host-uid', before.revision + 1);
+  assert.deepEqual(await revision('host-uid', before.revision), before);
+  assert.equal(owner.view.choice.type, 'control');
+  assert.ok(owner.view.legal.includes(47));
+  assert.deepEqual(guest.view.legal, []);
+  assert.ok(buildPlayback(before.view, owner.view, owner.events, 1).some(frame => frame.card === 'control'));
+  const action = {id: 'mind-control', type: 'choose', choice: owner.view.choice.id, round: 1, cell: 47};
+  await assert.rejects(service.submit('guest-uid', id, action), {code: 'failed-precondition'});
+  await assert.rejects(service.submit('guest-uid', id, commit('too-early', 47, 2)), {code: 'failed-precondition'});
+  const resolved = await service.submit('host-uid', id, action);
+  const next = await service.submit('guest-uid', id, commit('next-move', 47, 2));
+  assert.equal(resolved.view.players[1].pos, 47);
+  assert.equal(resolved.view.round, 2);
+  assert.equal(next.revision, resolved.revision + 1);
+  assert.equal((await revision('host-uid', next.revision)).ownCommit, null);
+  assert.deepEqual((await revision('host-uid', next.revision)).view.ready, [false, true]);
 });

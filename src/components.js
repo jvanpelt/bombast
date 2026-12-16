@@ -10,12 +10,12 @@ const choiceCards = {portal:'portal', control:'control'};
 const pipCells = [[], [5], [1,9], [1,5,9], [1,3,7,9], [1,3,5,7,9], [1,3,4,6,7,9]];
 const rollingFaces = [2,6,1,4,3,5,4];
 
-export function screenDialog(id, title, content) {
+export function screenDialog(id, title, content, closeLabel = 'Return to game') {
   return `<dialog id="${id}" class="screen-dialog" aria-labelledby="${id}-title">
     <div class="screen-dialog-content">
       <header class="screen-dialog-heading">
         <h1 id="${id}-title">${title}</h1>
-        <button type="button" data-action="close-dialog" autofocus>Return to game</button>
+        <button type="button" data-action="close-dialog" autofocus>${closeLabel}</button>
       </header>
       ${content}
     </div>
@@ -24,6 +24,33 @@ export function screenDialog(id, title, content) {
 
 function boardFace(id, occupied) {
   return id && id !== 'blank' ? `<span class="symbol ${occupied ? 'occupied' : ''}">${icon(id)}</span>` : '';
+}
+
+export function cardKey() {
+  const descriptions = {
+    health: `Gain 1 health, up to ${MAX_HEALTH}.`,
+    portal: 'Choose another unoccupied Portal to move to.',
+    shield: 'Hold until an opponent’s weapon hits you. Block the entire attack.',
+    jump: 'Hold until you move outside your usual one-card range. Move up to two cards away.',
+    rage: 'Double the damage of your next weapon attack.',
+    disarm: 'Discard every opponent’s held cards.',
+    freeze: 'Freeze an opponent for this round. They skip their card if they haven’t played it yet.',
+    control: 'Move an opponent to a neighboring space. They play the card they land on.',
+    grenade: 'Deal 1 damage to opponents within a one-card radius, including diagonals.',
+    bomb: 'Deal 1 damage to opponents within a two-card radius, including diagonals.',
+    nuke: 'Deal 1 damage to every opponent.',
+    missile: 'Deal 1 damage to the opponent who rolls lowest. A lone opponent is targeted automatically.',
+    laser: 'Deal 1 damage to opponents in your row or column.',
+    cluster: 'Everyone rolls. Deal 1 damage to opponents whose rolls match yours as odd or even.',
+    pilfer: 'Take 1 health from the opponent who rolls lowest. A lone opponent is targeted automatically.',
+    mine: 'Lose 1 health. Shield offers no protection.',
+    blank: 'No effect.',
+  };
+  return `<ul class="card-key-list" role="list">${Object.entries(CARDS).map(([id, {name, color}]) => `
+    <li>
+      <span class="tile" style="--card:${color}" aria-hidden="true">${boardFace(id)}</span>
+      <div><strong>${name}</strong><p>${descriptions[id]}</p></div>
+    </li>`).join('')}</ul>`;
 }
 
 function dieFace(value, step = 0) {

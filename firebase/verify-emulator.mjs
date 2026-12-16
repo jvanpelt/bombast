@@ -24,7 +24,7 @@ async function guest(label, authenticated = true) {
 }
 
 const updateRef = (db, uid, match, revision) => doc(db, 'matchFeeds', uid, 'matches', match, 'updates', String(revision));
-const command = (round, cell) => ({id: `stay-${cell}`, type: 'commit', round, cell});
+const command = (round, cell) => ({id: `stay-${round}-${cell}`, type: 'commit', round, cell});
 
 function watchRevision(ref) {
   return new Promise((resolve, reject) => {
@@ -51,11 +51,12 @@ try {
   assert.equal(created.status, 'waiting');
   const seats = [host];
   for (const [index, user] of [a, b, c].entries()) {
-    const joined = await user.call('join', {code: created.inviteCode, name: `Guest ${index + 1}`});
+    const joined = await user.call('join', {code: index === 1 ? created.joinCode : created.inviteCode, name: `Guest ${index + 1}`});
     assert.equal(joined.seat, index + 1);
     seats.push(user);
   }
-  await assert.rejects(outsider.call('join', {code: created.inviteCode}), {code: 'functions/not-found'});
+  await assert.rejects(outsider.call('join', {code: created.joinCode}), error =>
+    error.code === 'functions/failed-precondition' && error.message.startsWith('This game is full.'));
   await assert.rejects(getDocFromServer(doc(host.db, 'privateMatches', matchId)), {code: 'permission-denied'});
   await assert.rejects(getDocFromServer(updateRef(outsider.db, host.uid, matchId, 3)), {code: 'permission-denied'});
   await assert.rejects(setDoc(updateRef(host.db, host.uid, matchId, 4), {revision: 4}), {code: 'permission-denied'});
@@ -76,7 +77,13 @@ try {
   assert.equal(observed.view.round, 2);
   assert.deepEqual(observed.events.find(event => event.type === 'reveal').moves.map(move => move.to), corners);
   assert.deepEqual(observed.view.board, final.view.board);
-  console.log('Verified match creation without a host key, four seats, private Firestore feeds, reconnect, and one shared reveal.');
+  const next = await a.call('submit', {matchId, command: command(2, corners[1])});
+  const offline = await Promise.all([recovered.revision, final.revision, next.revision].map(async revision =>
+    (await getDocFromServer(updateRef(host.db, host.uid, matchId, revision))).data()));
+  assert.equal(offline[0].ownCommit, 0);
+  assert.ok(offline[1].events.some(event => event.type === 'reveal'));
+  assert.deepEqual(offline[2].view.ready, [false, true, false, false]);
+  console.log('Verified links and codes, four seats, private Firestore feeds, one shared reveal, and missed history after the next round starts.');
 } finally {
   await Promise.all(apps.map(deleteApp));
 }
