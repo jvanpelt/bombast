@@ -2,12 +2,14 @@ import {distance} from './engine.js';
 import {actionBanner, escape, screenDialog} from './components.js';
 import {animateBeat, captureMotionOrigins} from './effects.js';
 import {buildPlayback} from './playback.js';
-import {coordinates} from './game-log.js';
+import {coordinates, describeEvent} from './game-log.js';
 import {localView, nextActor, playLocal, startLocal} from './local-game.js';
 import {GAME_SPEEDS, MAX_PLAYER_NAME_LENGTH, loadGameSpeed, loadPlayerName, saveGameSpeed, savePlayerName} from './preferences.js';
 import {resumeLocal, saveLocal} from './storage.js';
 
 const TEST_BUILD = import.meta.env?.MODE !== 'production';
+const DEVELOPMENT = import.meta.env.DEV;
+const NEXT_ROUND_MESSAGE = 'Next round! Select your move.';
 const menuButton = (disabled = false) => `<button data-action="menu" aria-haspopup="dialog" aria-controls="game-menu"
   ${disabled ? 'disabled' : ''}>Menu</button>`;
 
@@ -19,6 +21,12 @@ class BombastApp extends HTMLElement {
   developer = null;
   generation = 0;
   playback = null;
+  multiplayer = null;
+  match = null;
+  matchUpdates = [];
+  matchLog = [];
+  connectionMessage = '';
+  sending = false;
 
   connectedCallback() {
     this.gameSpeed = loadGameSpeed();
@@ -92,29 +100,63 @@ class BombastApp extends HTMLElement {
 
   disconnectedCallback() {
     this.stopPlayback();
+    this.stopMultiplayer();
   }
 
   home() {
     this.stopPlayback();
+    this.stopMultiplayer();
     this.gameMenu.close();
     this.devDialog?.close();
     this.generation++;
     this.game = null;
     this.handoff = false;
+    if (this.inviteCode) {
+      this.screen.innerHTML = `<main class="home"><div class="menu">
+        <h2>Join multiplayer game</h2>
+        <label for="join-name">Player name</label>
+        <input id="join-name" type="text" autocomplete="nickname" maxlength="${MAX_PLAYER_NAME_LENGTH}"
+          value="${escape(this.playerName)}">
+        <button class="primary" data-action="join-multiplayer">Join game</button>
+        <button data-action="home">Home</button>
+        <p class="home-notice" role="status"></p>
+      </div></main>`;
+      return;
+    }
     this.screen.innerHTML = `<main class="home">
-      <div class="brand"><h1>BOMBAST<span>!</span></h1><p>Strategize, attack, and survive!</p></div>
+      <div class="brand">
+        <h1>
+          <svg viewBox="20 18 132 125" role="img" aria-label="Bombast!" focusable="false">
+            <use href="${import.meta.env.BASE_URL}icons/bombast.svg#bombast-mark"></use>
+          </svg>
+        </h1>
+      </div>
       <div class="menu">
-        <label>Mode <select id="mode"><option value="solo">Single player</option><option value="pass">Pass &amp; play</option></select></label>
+        <label>Mode <select id="mode"><option value="solo">Single player</option><option value="pass">Pass &amp; play</option>
+          ${DEVELOPMENT ? '<option value="multi">Multiplayer</option>' : ''}</select></label>
         <label>Total players <select id="count"><option>2</option><option>3</option><option selected>4</option></select></label>
         <button class="primary" data-action="start">Start game</button>
         <button data-action="resume">Resume last game</button>
-        <p class="home-notice"></p>
+        ${DEVELOPMENT ? '<button data-action="resume-multiplayer">Resume multiplayer game</button>' : ''}
+        <p class="home-notice" role="status"></p>
       </div>
     </main>`;
   }
 
   get viewer() {
-    return this.game.mode === 'solo' ? 0 : nextActor(this.game);
+    return this.match?.seat ?? (this.game.mode === 'solo' ? 0 : nextActor(this.game));
+  }
+
+  get inviteCode() {
+    return DEVELOPMENT && new URLSearchParams(location.hash.slice(1)).get('join');
+  }
+
+  clearInvite() {
+    if (this.inviteCode) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+  }
+
+  currentView() {
+    return this.match ? this.match.view : localView(this.game, this.viewer);
   }
 
   get timeScale() {
@@ -123,6 +165,7 @@ class BombastApp extends HTMLElement {
 
   load(game, message = '') {
     this.stopPlayback();
+    this.stopMultiplayer();
     this.gameMenu.close();
     this.devDialog?.close();
     this.menuHistory.replaceChildren();
@@ -136,7 +179,7 @@ class BombastApp extends HTMLElement {
   }
 
   resetSelection() {
-    const view = localView(this.game, this.viewer);
+    const view = this.currentView();
     const position = view.players[this.viewer]?.pos;
     this.selected = view.stage === 'planning' && view.legal.includes(position) ? position : null;
   }
@@ -179,7 +222,7 @@ class BombastApp extends HTMLElement {
   }
 
   history(open = false) {
-    const entries = this.game.log.slice(-22);
+    const entries = (this.match ? this.matchLog : this.game.log).slice(-22);
     if (!entries.length) return '';
     return `<details class="round-log" ${open ? 'open' : ''}>
       <summary>Round history</summary>
@@ -189,22 +232,32 @@ class BombastApp extends HTMLElement {
   }
 
   instruction(view) {
+    if (this.match && view.choice && view.choice.player !== this.viewer) {
+      return `Waiting for ${view.players[view.choice.player].name} to choose.`;
+    }
     const target = view.players[view.choice?.target]?.name ?? '';
     if (view.choice?.type === 'portal') return 'Select an available portal.';
     if (view.choice?.type === 'displace') return `Select a free neighboring cell for ${target}.`;
     if (view.choice?.type === 'control') return `Select a neighboring card for ${target}.`;
     if (view.stage === 'ended') {
-      if (this.game.mode === 'solo' && view.winner === 0) return 'You won!';
+      if ((this.match || this.game?.mode === 'solo') && view.winner === this.viewer) return 'You won!';
       return view.winner === null ? 'The game ended in a draw.' : `${view.players[view.winner].name} wins!`;
     }
-    if (this.game.mode === 'solo' && !view.players[0].hp) return 'You were eliminated. You can watch the remaining players.';
+    if ((this.match || this.game?.mode === 'solo') && !view.players[this.viewer]?.hp) {
+      return 'You were eliminated. You can watch the remaining players.';
+    }
+    if (this.match && view.ready[this.viewer]) return 'Move committed. Waiting for the other players.';
     return 'Select a destination, then commit.';
   }
 
   render() {
-    if (!this.game) return;
+    if (this.match?.status === 'waiting') {
+      this.renderWaiting();
+      return;
+    }
+    if (!this.game && !this.match) return;
     const frame = this.playback?.frames[this.playback.index];
-    const view = frame?.view ?? localView(this.game, this.viewer);
+    const view = frame?.view ?? this.currentView();
     const viewer = frame ? null : this.viewer;
     const focused = document.activeElement;
     const focusSelector = this.contains(focused) && (
@@ -224,25 +277,28 @@ class BombastApp extends HTMLElement {
       return;
     }
 
-    const watching = this.game.mode === 'solo' && !view.players[0].hp;
+    const watching = this.game?.mode === 'solo' && !view.players[0].hp;
     const ended = view.stage === 'ended';
     const acting = frame?.actor ?? view.choice?.player;
     const instruction = this.instruction(view);
-    const status = this.message || instruction;
+    const status = this.connectionMessage || this.message || instruction;
     const statusMessage = view.choice && status !== instruction ? `${status} ${instruction}` : status;
     let label = 'Commit move';
     if (view.choice) label = 'Confirm choice';
     if (watching) label = 'Watch next round';
-    if (ended) label = 'Rematch';
+    if (this.match && !view.legal.length && !ended) label = 'Waiting…';
+    if (this.sending) label = 'Sending…';
+    if (ended) label = this.match ? 'Home' : 'Rematch';
     if (frame) label = 'Resolving round…';
+    const action = ended ? (this.match ? 'home' : 'rematch') : 'play';
+    const canAct = !frame && (ended || (!this.sending && !this.connectionMessage && (watching || view.legal.includes(this.selected))));
     this.screen.innerHTML = `<main class="game" style="--time-scale:${this.timeScale}">
       <bombast-phase-indicator></bombast-phase-indicator>
       <div class="panels top"></div>
-      ${actionBanner(frame, statusMessage)}
+      ${actionBanner(frame, statusMessage, statusMessage === NEXT_ROUND_MESSAGE)}
       <div class="board-wrap"><bombast-board></bombast-board><div class="fx" aria-hidden="true"></div></div>
       <div class="panels bottom"></div>
-      <div class="actions"><button class="primary" data-action="${ended ? 'rematch' : 'play'}"
-        ${!frame && (ended || watching || view.legal.includes(this.selected)) ? '' : 'disabled'}>${label}</button>
+      <div class="actions"><button class="primary" data-action="${action}" ${canAct ? '' : 'disabled'}>${label}</button>
         ${menuButton(Boolean(frame))}</div>
     </main>`;
     this.screen.querySelector('bombast-phase-indicator').draw(view.phase);
@@ -269,15 +325,129 @@ class BombastApp extends HTMLElement {
     else if (fallback) this.screen.querySelector(fallback)?.focus({preventScroll:true});
   }
 
+  async connectMultiplayer(action, data, button) {
+    if (!DEVELOPMENT) return;
+    const generation = ++this.generation;
+    const notice = this.screen.querySelector('.home-notice');
+    button.disabled = true;
+    notice.textContent = 'Connecting…';
+    try {
+      const {openMultiplayerPreview} = await import('./multiplayer-preview.js');
+      const connection = await openMultiplayerPreview(action, data);
+      if (generation !== this.generation) {
+        connection.close();
+        return;
+      }
+      this.stopMultiplayer();
+      this.multiplayer = connection;
+      this.menuHistory.replaceChildren();
+      this.clearInvite();
+      this.updateMatch(connection.match);
+      void connection.watch(match => {
+        if (this.multiplayer === connection) this.updateMatch(match);
+      }, message => {
+        if (this.multiplayer !== connection || message === this.connectionMessage) return;
+        this.connectionMessage = message;
+        if (!this.playback) this.render();
+      });
+    } catch (error) {
+      if (generation === this.generation) {
+        notice.textContent = error.message;
+        button.disabled = false;
+      }
+    }
+  }
+
+  stopMultiplayer() {
+    this.multiplayer?.close();
+    this.multiplayer = null;
+    this.match = null;
+    this.matchUpdates = [];
+    this.matchLog = [];
+    this.connectionMessage = '';
+    this.sending = false;
+  }
+
+  renderWaiting() {
+    const {players, count} = this.match;
+    const invite = this.multiplayer.invite;
+    const focused = document.activeElement?.dataset.action;
+    this.screen.innerHTML = `<main class="home"><div class="menu">
+      <h2>Waiting for players</h2>
+      <p role="status">${players.length} of ${count} players joined</p>
+      <ul class="match-roster">${players.map(name => `<li>${escape(name)}</li>`).join('')}</ul>
+      ${invite ? `<label for="match-invite">Invite link</label>
+        <input id="match-invite" readonly value="${escape(invite)}">
+        <button class="primary" data-action="copy-invite">Copy invite link</button>` : ''}
+      <button data-action="home">Home</button>
+      <p class="home-notice" role="status">${escape(this.connectionMessage)}</p>
+    </div></main>`;
+    if (focused) this.focusAfter(`[data-action="${focused}"]`, null);
+  }
+
+  updateMatch(match) {
+    const latest = this.matchUpdates.at(-1) ?? this.match;
+    if (latest && match.revision <= latest.revision) return;
+    this.matchUpdates.push(match);
+    this.playMatchUpdates();
+  }
+
+  playMatchUpdates() {
+    while (this.matchUpdates.length && !this.playback) {
+      const previous = this.match;
+      const next = this.matchUpdates.shift();
+      this.match = next;
+      this.message = '';
+      if (next.view) {
+        const before = previous?.view;
+        if (before && next.view.round > before.round && next.view.stage === 'planning' && next.view.legal.length) {
+          this.message = NEXT_ROUND_MESSAGE;
+        }
+        const sameChoice = before?.stage === next.view.stage && before.round === next.view.round &&
+          before.choice?.id === next.view.choice?.id;
+        if (!sameChoice || !next.view.legal.includes(this.selected)) this.resetSelection();
+        if (before && next.revision === previous.revision + 1) {
+          const entries = next.events.flatMap(event => {
+            const text = describeEvent(event, next.view.players);
+            return text ? [{round: before.round, text}] : [];
+          });
+          this.matchLog = [...this.matchLog, ...entries].slice(-120);
+          this.beginPlayback(buildPlayback(before, next.view, next.events, this.timeScale));
+          continue;
+        }
+      }
+      this.render();
+    }
+  }
+
+  async playMultiplayer() {
+    const view = this.match.view;
+    if (this.sending || this.connectionMessage || !view.legal.includes(this.selected)) return;
+    const connection = this.multiplayer;
+    this.sending = true;
+    this.message = '';
+    this.render();
+    try {
+      await connection.play(view, this.selected);
+    } catch (error) {
+      if (this.multiplayer === connection) this.message = error.message;
+    } finally {
+      if (this.multiplayer === connection) {
+        this.sending = false;
+        if (!this.playback) this.render();
+      }
+    }
+  }
+
   async clicked(event) {
     const cell = event.target.closest('[data-cell]');
     if (cell && this.devDialog?.open && this.devDialog.contains(cell)) {
       this.developer.selectCell(Number(cell.dataset.cell), this, cell);
       return;
     }
-    if (cell && this.game && !this.handoff && !this.playback) {
+    if (cell && (this.game || this.match?.view) && !this.handoff && !this.playback && !this.sending) {
       const candidate = Number(cell.dataset.cell);
-      const view = localView(this.game, this.viewer);
+      const view = this.currentView();
       if (view.legal.includes(candidate)) {
         this.selected = candidate;
         const player = view.players[this.viewer];
@@ -289,16 +459,39 @@ class BombastApp extends HTMLElement {
       this.render();
       return;
     }
-    const action = event.target.closest('[data-action]')?.dataset.action;
+    const button = event.target.closest('[data-action]');
+    const action = button?.dataset.action;
     if (!action) return;
     if (action === 'home') {
+      this.clearInvite();
       this.home();
-      this.screen.querySelector('[data-action="start"]').focus();
+      this.screen.querySelector('[data-action="start"]')?.focus();
       return;
     }
     if (action === 'start') {
-      this.load(startLocal({count:Number(this.querySelector('#count').value), mode:this.querySelector('#mode').value,
-        playerName:this.playerName}));
+      const count = Number(this.querySelector('#count').value);
+      const mode = this.querySelector('#mode').value;
+      if (DEVELOPMENT && mode === 'multi') await this.connectMultiplayer('create', {count, name: this.playerName}, button);
+      else this.load(startLocal({count, mode, playerName: this.playerName}));
+      return;
+    }
+    if (DEVELOPMENT && action === 'join-multiplayer') {
+      await this.connectMultiplayer('join', {code: this.inviteCode, name: this.querySelector('#join-name').value}, button);
+      return;
+    }
+    if (DEVELOPMENT && action === 'resume-multiplayer') {
+      await this.connectMultiplayer('resume', undefined, button);
+      return;
+    }
+    if (DEVELOPMENT && action === 'copy-invite' && this.multiplayer?.invite) {
+      const notice = this.screen.querySelector('.home-notice');
+      try {
+        await navigator.clipboard.writeText(this.multiplayer.invite);
+        notice.textContent = 'Invite link copied.';
+      } catch {
+        this.screen.querySelector('#match-invite')?.select();
+        notice.textContent = 'Copy the selected link.';
+      }
       return;
     }
     if (action === 'resume') {
@@ -313,42 +506,46 @@ class BombastApp extends HTMLElement {
       }
       return;
     }
-    if (!this.game || this.playback) return;
+    if (action === 'close-dialog') {
+      button.closest('dialog').close();
+      return;
+    }
+    if ((!this.game && !this.match?.view) || this.playback) return;
     if (action === 'ready') {
       this.handoff = false;
-      this.message = '';
+      if (this.message !== NEXT_ROUND_MESSAGE) this.message = '';
       this.render();
       this.screen.querySelector('[data-cell]:not(:disabled)')?.focus({preventScroll:true});
     } else if (action === 'menu') {
       this.saveFeedback.textContent = '';
-      const player = this.game.state.players[this.viewer];
+      this.saveFeedback.parentElement.hidden = Boolean(this.match);
+      const player = this.game?.state.players[this.viewer];
       this.nameForm.hidden = !player;
       this.nameInput.value = player?.name ?? '';
       this.nameFeedback.textContent = '';
       this.menuHistory.innerHTML = this.history(Boolean(this.menuHistory.querySelector('.round-log')?.open));
       const devButton = this.gameMenu.querySelector('[data-action="dev"]');
-      if (devButton) devButton.hidden = this.game.mode !== 'solo' || !this.developer;
+      if (devButton) devButton.hidden = this.game?.mode !== 'solo' || !this.developer;
       this.gameMenu.showModal();
-    } else if (action === 'close-dialog') {
-      event.target.closest('dialog').close();
-    } else if (action === 'save') {
+    } else if (action === 'save' && this.game) {
       const saving = this.game;
       this.saveFeedback.textContent = 'Saving…';
       const saved = await this.persist();
       if (saving === this.game && this.gameMenu.open) {
         this.saveFeedback.textContent = saved ? 'Game saved.' : 'This browser could not save the game.';
       }
-    } else if (action === 'dev' && this.game.mode === 'solo' && this.developer) {
+    } else if (action === 'dev' && this.game?.mode === 'solo' && this.developer) {
       this.gameMenu.close();
       this.developer.render(this);
       this.devDialog.showModal();
     } else if (action.startsWith('dev-') && this.devDialog?.open) {
       try { this.developer.action(action, this); }
       catch (error) { this.developer.notice(error.message); }
-    } else if (action === 'rematch') {
+    } else if (action === 'rematch' && this.game) {
       this.load(startLocal({count:this.game.state.players.length, mode:this.game.mode, playerName:this.playerName}));
     } else if (action === 'play') {
-      this.play();
+      if (this.match) await this.playMultiplayer();
+      else this.play();
     }
   }
 
@@ -363,22 +560,26 @@ class BombastApp extends HTMLElement {
       this.handoff = game.mode === 'pass' && game.state.stage !== 'ended' &&
         (this.viewer !== previousActor || game.state.round !== before.round);
       if (this.developer) this.developer.previewPhase = null;
-      this.message = game.state.stage !== 'ended' && !game.state.choice && game.state.round !== before.round
-        ? 'Round resolved. Select your next move.' : '';
+      this.message = game.state.stage === 'planning' && game.state.round > before.round &&
+        (game.mode === 'pass' || game.state.players[0].hp) ? NEXT_ROUND_MESSAGE : '';
       this.resetSelection();
       this.persist();
-      if (frames.length) {
-        this.playback = {
-          frames, index: 0, timer: null,
-          moveFocus: document.activeElement?.matches('[data-action="play"]:focus-visible'),
-        };
-        this.presentFrame();
-      } else {
-        this.render();
-      }
+      this.beginPlayback(frames);
     } catch (error) {
       this.notice(error.message);
     }
+  }
+
+  beginPlayback(frames) {
+    if (!frames.length) {
+      this.render();
+      return;
+    }
+    this.playback = {
+      frames, index: 0, timer: null,
+      moveFocus: document.activeElement?.matches('[data-action="play"]:focus-visible'),
+    };
+    this.presentFrame();
   }
 
   stopPlayback() {
@@ -393,8 +594,9 @@ class BombastApp extends HTMLElement {
       this.stopPlayback();
       this.render();
       if (playback.moveFocus && !this.handoff && document.activeElement === document.body) {
-        this.focusAfter(null, this.game.state.choice ? '.tile.legal' : '[data-action="play"], [data-action="rematch"]');
+        this.focusAfter(null, this.currentView().choice ? '.tile.legal' : '[data-action="play"], [data-action="rematch"]');
       }
+      if (this.match) this.playMatchUpdates();
       return;
     }
     const origins = captureMotionOrigins(this.querySelector('.board-wrap'), frame.motion);

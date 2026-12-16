@@ -1,0 +1,160 @@
+import {createHash, randomBytes} from 'node:crypto';
+import {applyAction, newGame} from '../src/engine.js';
+import {isCell} from '../src/game-state.js';
+import {localView} from '../src/local-game.js';
+import {MAX_PLAYER_NAME_LENGTH} from '../src/preferences.js';
+
+const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_PLAYER_COUNT = 2;
+const MATCH_ID = /^[a-f0-9]{32}$/;
+const INVITE_CODE = /^([a-f0-9]{32})\.([a-f0-9]{48})$/;
+const inviteDigest = token => createHash('sha256').update(token).digest('hex');
+
+export class MatchError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function requireIdentity(uid) {
+  if (typeof uid !== 'string' || !uid) {
+    throw new MatchError('unauthenticated', 'Sign in to play.');
+  }
+}
+
+function requireMatchId(id) {
+  if (typeof id !== 'string' || !MATCH_ID.test(id)) {
+    throw new MatchError('invalid-argument', 'Invalid match ID.');
+  }
+}
+
+function memberSeat(match, uid) {
+  const seat = match?.members.findIndex(member => member.uid === uid) ?? -1;
+  if (seat === -1) throw new MatchError('not-found', 'Match not found.');
+  return seat;
+}
+
+function playerName(name, seat) {
+  if (name === undefined) return `Player ${seat + 1}`;
+  if (typeof name !== 'string' || name.length > MAX_PLAYER_NAME_LENGTH) {
+    throw new MatchError('invalid-argument', 'Invalid player name.');
+  }
+  return name.trim() || `Player ${seat + 1}`;
+}
+
+function gameAction(input, player) {
+  const {id, type, round, cell, choice} = input ?? {};
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(id) ||
+      !Number.isSafeInteger(round) || round < 1 || !isCell(cell) ||
+      (type !== 'commit' && type !== 'choose') ||
+      (type === 'choose' && (!Number.isSafeInteger(choice) || choice < 1))) {
+    throw new MatchError('invalid-argument', 'Invalid game action.');
+  }
+  return {id, type, player, round, cell, choice: type === 'choose' ? choice : null};
+}
+
+function snapshot(id, match, seat) {
+  const {state, revision, lastEvents} = match;
+  const view = state ? localView({state}, seat) : null;
+  if (view?.choice && view.choice.target === undefined) delete view.choice.target;
+  const events = structuredClone(lastEvents);
+  for (const event of events) {
+    if (event.type === 'choice' && event.player !== seat) delete event.options;
+  }
+  return {
+    id, seat, revision,
+    count: match.count ?? DEFAULT_PLAYER_COUNT,
+    status: view?.stage === 'ended' ? 'ended' : state ? 'playing' : 'waiting',
+    players: match.members.map(({name}) => name),
+    ownCommit: state?.commits[seat] ?? null,
+    view, events,
+  };
+}
+
+// The caller supplies an authenticated UID from trusted transport context.
+// A transaction reads the latest match and atomically persists a returned next match.
+export function createMatchService(store, {now = Date.now} = {}) {
+  return {
+    async create(uid, name, count = DEFAULT_PLAYER_COUNT) {
+      requireIdentity(uid);
+      if (![2, 3, 4].includes(count)) {
+        throw new MatchError('invalid-argument', 'Choose two, three, or four players.');
+      }
+      const member = {uid, name: playerName(name, 0), lastAction: null};
+      const id = randomBytes(16).toString('hex');
+      const token = randomBytes(24).toString('hex');
+      const inviteExpiresAt = now() + INVITE_LIFETIME_MS;
+      const match = {
+        count, members: [member], inviteDigest: inviteDigest(token), inviteExpiresAt,
+        state: null, revision: 0, lastEvents: [],
+      };
+      await store.create(id, match);
+      return {...snapshot(id, match, 0), inviteCode: `${id}.${token}`, inviteExpiresAt};
+    },
+
+    async join(uid, code, name) {
+      requireIdentity(uid);
+      const invite = typeof code === 'string' && INVITE_CODE.exec(code);
+      if (!invite) throw new MatchError('not-found', 'Invite unavailable.');
+      const [, id, token] = invite;
+      const digest = inviteDigest(token);
+      const seed = randomBytes(4).readUInt32LE();
+      return store.transact(id, match => {
+        if (match?.inviteDigest !== digest) {
+          throw new MatchError('not-found', 'Invite unavailable.');
+        }
+        const seat = match.members.findIndex(member => member.uid === uid);
+        if (seat > 0) return {value: snapshot(id, match, seat)};
+        const count = match.count ?? DEFAULT_PLAYER_COUNT;
+        if (seat === 0 || match.members.length >= count || match.inviteExpiresAt <= now()) {
+          throw new MatchError('not-found', 'Invite unavailable.');
+        }
+        const nextSeat = match.members.length;
+        const members = [...match.members, {uid, name: playerName(name, nextSeat), lastAction: null}];
+        const state = members.length === count ? newGame({count, seed}) : null;
+        for (const player of state?.players ?? []) player.name = members[player.id].name;
+        const next = {...match, members, state, revision: match.revision + 1};
+        return {next, value: snapshot(id, next, nextSeat)};
+      });
+    },
+
+    async read(uid, id) {
+      requireIdentity(uid);
+      requireMatchId(id);
+      const match = await store.read(id);
+      return snapshot(id, match, memberSeat(match, uid));
+    },
+
+    async submit(uid, matchId, command) {
+      requireIdentity(uid);
+      requireMatchId(matchId);
+      return store.transact(matchId, match => {
+        const seat = memberSeat(match, uid);
+        const action = gameAction(command, seat);
+        const last = match.members[seat].lastAction;
+        if (last?.id === action.id) {
+          if (last.type !== action.type || last.round !== action.round ||
+              last.cell !== action.cell || last.choice !== action.choice) {
+            throw new MatchError('invalid-argument', 'Action ID has already been used.');
+          }
+          return {value: snapshot(matchId, match, seat)};
+        }
+        if (!match.state) throw new MatchError('failed-precondition', 'Wait for all players to join.');
+        let result;
+        try {
+          result = applyAction(match.state, action);
+        } catch (error) {
+          throw new MatchError('failed-precondition', error.message);
+        }
+        const members = [...match.members];
+        members[seat] = {...members[seat], lastAction: action};
+        const next = {
+          ...match, members, state: result.state,
+          revision: match.revision + 1, lastEvents: result.events,
+        };
+        return {next, value: snapshot(matchId, next, seat)};
+      });
+    },
+  };
+}

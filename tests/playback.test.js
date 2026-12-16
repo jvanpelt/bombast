@@ -226,3 +226,33 @@ test('only shows a Pilfer transfer when the attacker receives health', () => {
     assert.deepEqual(attack.view.players.map(player => player.hp), [hp, 10]);
   }
 });
+
+test('a Rage-powered Nuke or Pilfer announces the boost and displays the full damage', () => {
+  for (const [card, name, attackerHP] of [['nuke', 'Nuke', 9], ['pilfer', 'Pilfer', 10]]) {
+    const state = setup({0: card}, [0, 48]);
+    state.players[0].hp = 9;
+    state.players[0].held = ['rage'];
+    const first = commit(state, 0);
+    const frames = framesFor(first.state, commit(first.state, 1)).filter(frame => frame.card === card);
+    assert.deepEqual(frames.map(frame => frame.kind), ['card', 'effect', 'result']);
+    assert.ok(frames.every(frame => frame.statement === `Attacks with ${name} + Rage!`));
+    assert.equal(frames[1].view.players[1].hp, 10);
+    assert.deepEqual(frames[2].view.players.map(player => player.hp), [attackerHP, 8]);
+    assert.deepEqual(frames[2].view.players[0].held, []);
+    assert.match(frames[2].detail, /−2 HP/);
+    if (card === 'pilfer') assert.match(frames[2].detail, /\+1 HP/);
+  }
+});
+
+test('sole-target cards reveal and highlight the opponent without dice playback', () => {
+  for (const [card, effect] of [['freeze', 'result'], ['control', 'result'], ['pilfer', 'effect']]) {
+    const state = setup({0: card, 41: 'blank'}, [0, 48]);
+    const first = commit(state, 0);
+    const frames = framesFor(first.state, commit(first.state, 1));
+    const actions = frames.filter(frame => frame.card === card);
+    assert.equal(actions[0].kind, 'card', card);
+    assert.equal(actions[1].kind, effect, card);
+    assert.deepEqual(actions[1].affected, [48], card);
+    assert.ok(!frames.some(frame => frame.dice), card);
+  }
+});

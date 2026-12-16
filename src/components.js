@@ -102,8 +102,11 @@ class BombastBoard extends HTMLElement {
   }
 }
 
-export function actionBanner(frame, status) {
-  if (!frame) return `<div class="status">${escape(status)}</div>`;
+export function actionBanner(frame, status, emphasizeStatus = false) {
+  if (!frame) {
+    const copy = escape(status);
+    return `<div class="status">${emphasizeStatus ? `<strong class="cue-text">${copy}</strong>` : copy}</div>`;
+  }
   if (frame.kind === 'phase') return '<div class="status" data-beat="phase"></div>';
   const card = CARDS[frame.card];
   const player = frame.view.players[frame.actor];
@@ -112,7 +115,7 @@ export function actionBanner(frame, status) {
   return `<div class="status round-cue ${icons} ${frame.kind === 'card' ? 'card-reveal' : ''}" data-beat="${frame.kind}"
     style="--cue:${card?.color ?? '#f6b04b'}">
     ${player ? `<span class="cue-actor" aria-hidden="true">${cube(player)}</span>` : ''}
-    <div class="cue-copy"><strong>${escape(copy)}</strong></div>
+    <div class="cue-copy"><strong class="cue-text">${escape(copy)}</strong></div>
     ${card ? `<span class="played-card" aria-hidden="true">${icon(frame.card)}</span>` : ''}
   </div>`;
 }
@@ -135,12 +138,11 @@ class PlayerPanel extends HTMLElement {
     this.innerHTML = `<div class="player-head">
       <strong><span class="dot"></span><span class="player-name">${escape(player.name)}</span></strong>
       ${status ? `<small class="player-state">${status}</small>` : ''}
-      <span class="player-hp" aria-label="${player.hp} of ${MAX_HEALTH} health">${player.hp}/${MAX_HEALTH}</span>
     </div>
     <div class="player-resources">
-      <div class="held" role="group" aria-label="${held ? 'Held cards' : 'No held cards'}">${held}</div>
-      <div class="health" aria-hidden="true">${Array.from({length:MAX_HEALTH}, (_, i) =>
+      <div class="health" role="img" aria-label="${player.hp} of ${MAX_HEALTH} health">${Array.from({length:MAX_HEALTH}, (_, i) =>
         `<i class="${i < player.hp ? 'full' : ''}"></i>`).join('')}</div>
+      <div class="held" role="group" aria-label="${held ? 'Held cards' : 'No held cards'}">${held}</div>
     </div>`;
   }
 }

@@ -228,20 +228,24 @@ export function buildPlayback(before, after, events, timeScale = 1, visualRandom
         const {card, cell, player} = event;
         const info = CARDS[card];
         const blank = card === 'blank';
+        const results = [];
+        const rolls = [];
+        for (let followup = events[index + 1]; followup && cardFollowups.has(followup.type); followup = events[index + 1]) {
+          if (followup.type === 'dice' && !['target', 'parity'].includes(followup.reason)) break;
+          index++;
+          if (followup.type === 'dice') rolls.push(followup);
+          else results.push(followup);
+        }
+        const boosted = results.some(result => result.type === 'consume' && result.card === 'rage' && result.player === player);
+        const attack = boosted ? `${info.name} + Rage` : info.name;
         const cue = {
-          title: blank ? `${actor(player, 'land', 'lands')} on Blank` : `${actor(player, 'play', 'plays')} ${info.name}`,
-          statement: info.phase === 3 ? `Attacks with ${info.name}!` : blank ? 'Lands on Blank' : `Plays ${info.name}`,
+          title: blank ? `${actor(player, 'land', 'lands')} on Blank` : `${actor(player, 'play', 'plays')} ${attack}`,
+          statement: info.phase === 3 ? `Attacks with ${attack}!` : blank ? 'Lands on Blank' : `Plays ${info.name}`,
           card, cardCell: cell, actor: player, focus: [cell],
         };
         apply(event);
         frame({kind: 'card', ...cue, duration: blank ? timing.blank : timing.card});
-        const results = [];
-        for (let followup = events[index + 1]; followup && cardFollowups.has(followup.type); followup = events[index + 1]) {
-          if (followup.type === 'dice' && !['target', 'parity'].includes(followup.reason)) break;
-          index++;
-          if (followup.type === 'dice') dice(followup, cue);
-          else results.push(followup);
-        }
+        for (const roll of rolls) dice(roll, cue);
         if (info.phase === 3 || card === 'mine') {
           const impacts = results.filter(result => result.type === 'damage' || result.type === 'block');
           const area = attackArea(card, cell);

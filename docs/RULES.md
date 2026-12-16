@@ -9,15 +9,15 @@ Source: original Bombast! tabletop rules, re-read December 15, 2026, plus decisi
 - Public information: face-up cards, positions, player colors/names, HP, held Shield/Rage/Long Jump. Hidden: pending movement choices until reveal, ordered remaining deck, future random rolls.
 
 ## 2. Round structure
-1. Planning: each living player chooses a destination within one card radius, including diagonals or staying on their current space. Occupied cells may be selected because occupants may leave. Long Jump allows radius two (see §5). No inspecting opponents' pending moves. Tabletop uses five seconds after readiness; live digital likely longer; exact timer and timeout policy remain open. Early prototype untimed.
+1. Planning: each living player chooses a destination within one card radius, including diagonals or staying on their current space. Occupied cells may be selected because occupants may leave. Long Jump allows radius two (see §5). Each player's pending move stays private. The tabletop game uses five seconds after readiness. The digital playtest uses untimed planning and waits for every living player to commit.
 2. Commit: moves stay private until every living player commits, including bots. Show committed/waiting status only. Then reveal all moves together.
 3. Resolve movement collisions before cards. See §3.
-4. Resolve cards in the fixed category order: **Health → Portals → Strategy → Weapons → Mines**. Skip empty phases. For multiple players on same category, roll for highest to establish first player, then proceed clockwise among eligible players in that category. The digital seat order follows the original starting corners clockwise, independent of current piece positions. Preserve this rule when translating to automated play. The engine may pause for a required decision, e.g. portal destination, forced movement, then resume.
+4. Resolve cards in the fixed category order: **Health → Portals → Strategy → Weapons → Mines**. Skip empty phases. For multiple players on the same category, roll for highest to establish first player, then proceed clockwise among eligible players in that category. This includes independent Strategy pickups such as Long Jump and Shield. The digital seat order follows the original starting corners clockwise, independent of current piece positions. The engine may pause for a required decision, e.g. portal destination, forced movement, then resume.
 5. Each played card is removed, leaving the space empty. Remove all played/touched cards as specified for portals, Mind Control and freeze. Frozen player's unplayed landed card is removed per original example. A blank does nothing and is consumed as a landed card. Do not remove arbitrary traversed intermediate tiles during a Long Jump. Exact removal timing in complicated forced movement cases needs tests (§8).
 6. Refill all empty cells from the deck at end of round; reshuffle discards when deck is exhausted (agreed interpretation). Held cards are not in discard until used or disarmed. Begin next round unless game over.
 
 ## 3. Dice and movement conflicts
-Governing principle: a roll of the dice resolves conflicts. Highest roll wins when competing for a position, card or priority. Lowest roll loses for random victim selection (Missile, Pilfer, Freeze, Mind Control). Only tied contenders reroll until the relevant high or low result is unique; no arbitrary player-index tiebreaking in actual gameplay. Cluster Bomb uses parity, not highest/lowest; no reroll for equal parity.
+Highest roll wins when competing for a position, card or priority. When multiple living opponents are eligible for Missile, Pilfer, Freeze, or Mind Control, they roll and the lowest roll determines the target. A sole living opponent is targeted automatically. Only tied contenders reroll until the relevant high or low result is unique. Cluster Bomb uses parity and rolls even with a single opponent.
 
 If multiple players select the same destination, highest roll wins that cell; losers return to their previous cells. If a loser was staying in place, the winner chooses a new cell for that loser within a one-card radius (including diagonals) of the contested cell. That loser plays the new card as appropriate. If a fallback creates another contest, roll again. If a player loses the roll for their original cell, the winner of that roll chooses a neighboring placement for them. Choices use free cells within one card radius of the contested cell, and can place a player on a Mine. Resolve return claims before forced placements. When different players are owed placement decisions, they roll for first choice and then continue clockwise. The dice principle settles competition; it does not define what a card does or automatically resolve every sequencing ambiguity.
 
@@ -37,15 +37,15 @@ All weapon damage is generally one HP to each affected opponent, or two with a R
 | Strategy | Long Jump | 8 | Hold for future moves; extends legal range to radius 2 while held, consumes one only on attempted move outside radius 1, even if collision lost. May hold indefinitely, no explicit activation, no forced next-turn use. Does not grant an additional move or stack range. |
 | Strategy | Rage | 10 | Automatically consume one on next weapon activation, doubling damage even if attack hits no one. No stacking. |
 | Strategy | Disarm | 6 | Remove all opponents' held strategy cards, discard unused. |
-| Strategy | Freeze | 10 | All living opponents roll, lowest frozen for current round; if they have not played, skip their card (remove it); if they already played, effect is wasted. |
-| Strategy | Mind Control | 8 | All living opponents roll, lowest targeted. Controller moves target to a card within one-card radius. Controlled player plays that card; player chooses portal exit if forced to portal; both touched cards removed. Chains allowed and already-passed category resolves immediately (agreed interpretation). |
+| Strategy | Freeze | 10 | Freeze the opponent selected under §3 for the current round. If they have yet to play, remove their card and skip their action. The effect is wasted if they already played. |
+| Strategy | Mind Control | 8 | Move the opponent selected under §3 to a card within one-card radius. The controlled player plays that card and chooses their own exit if forced onto a portal. Both touched cards are removed. Chains are allowed, and an already-passed category resolves immediately. |
 | Weapons (orange) | Grenade | 12 | Damage all opponents in radius 1. |
 | Weapons | Bomb | 15 | Damage all opponents in radius 2. |
 | Weapons | Nuke | 10 | Damage all opponents. |
-| Weapons | Missile | 15 | Opponents roll, lowest hit; ties among lowest reroll. With two players remaining, the other is always the target. |
+| Weapons | Missile | 15 | Hit the opponent selected under §3. |
 | Weapons | Laser | 12 | Damage all opponents in same row or column. |
 | Weapons | Cluster Bomb | 15 | Attacker and opponents roll; damage opponents whose roll parity (odd/even) matches attacker. |
-| Weapons | Pilfer | 8 | Lowest-rolling opponent transfers 1 HP to attacker (2 with Rage); blocked by Shield. Take as much as the victim can pay, up to the weapon damage. The attacker gains up to 10 HP and any excess is discarded. |
+| Weapons | Pilfer | 8 | The opponent selected under §3 transfers 1 HP to attacker (2 with Rage). Shield blocks the transfer. Take as much as the victim can pay, up to the weapon damage. The attacker gains up to 10 HP and any excess is discarded. |
 | Mines (red) | Mine | 8 | Landing player loses 1 HP, not an opponent weapon attack; Shield does not block. |
 | Neutral | Blank / safe spot | 10 | No effect. |
 | | **Total** | **185** | |
@@ -59,7 +59,7 @@ Deck provenance: original prose specifies the named card quantities above, with 
 - Consume weapons and Rage even with no targets; damage only qualifying opponents. Disarm discards inventories.
 
 ## 7. Elimination and endgame
-At 0 HP a player is eliminated immediately, forfeits any pending card play and cannot roll, choose or move in future phases. Their held cards go to the discard. An unplayed tile remains face up. The last survivor wins immediately when the final opponent is eliminated, even if the survivor has a Mine left to play. Two-player gameplay otherwise retains the same rules; dice victim selection with one opponent becomes predictable, cluster parity still random. The digital game should not add a two-player rules variant merely for convenience.
+At 0 HP a player is eliminated immediately, forfeits any pending card play and cannot roll, choose or move in future phases. Their held cards go to the discard. An unplayed tile remains face up. The last survivor wins immediately when the final opponent is eliminated, even if the survivor has a Mine left to play.
 
 ## 8. Rule acceptance examples
 - Opposing commits concealed; both select same cell, higher wins, lower returns; a stayer is moved by winner. Tie reroll tests use queued rolls.
@@ -68,7 +68,7 @@ At 0 HP a player is eliminated immediately, forfeits any pending card play and c
 - Player acquires Shield in strategy phase; Pilfer targets them later, consumes Shield, transfers no HP. Freeze before Nuke prevents Nuke and removes card. Freeze after target already acted wastes effect.
 - Long Jump to any cell at Chebyshev distance 2 consumes one, even failed collision. Distance 1 keeps card; no jump beyond two.
 - Rage plus weapon with no opponents in range consumes Rage. Two Rage still double, not quadruple. Multiple opponents can be hit with a single Rage.
-- Cluster Bomb rolls matching parity, no highest/lowest tiebreak. Laser tests row and column, not diagonal. Grenade and Bomb include diagonals in range. Missile targets sole opponent automatically.
+- Cluster Bomb rolls matching parity. Laser tests row and column. Grenade and Bomb include diagonals in range. A sole surviving opponent is the automatic target for Missile, Pilfer, Freeze, and Mind Control.
 - Elimination mid-round stops that player's card. Refill only after all effects/required choices resolve; card conservation across deck/board/discard/held in normal play.
 
 Original example rounds: (1) Orange gains health, Blue portals, Green mind-controls Orange onto Mine, Red cluster-bombs, then Orange takes mine damage if alive. (2) Blue wins strategy priority over Green, freezes Red on Nuke; Green acquires Shield; Orange Pilfers, Shield would protect Green if targeted; Red is targeted in example. Use these as regression fixtures. Original optional expansion idea “double jump/bonus move” (second move during resolution) is distinct from Long Jump and deferred.

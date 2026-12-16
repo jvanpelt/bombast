@@ -192,6 +192,27 @@ test('original round two: Freeze removes Nuke, Shield is gained before Pilfer', 
   assert.ok(!result.events.some(event => event.type === 'card' && event.card === 'nuke'));
 });
 
+test('target selection names the sole living opponent without consuming a die', () => {
+  for (const [card, effect] of [['freeze', 'freeze'], ['control', 'choice'], ['pilfer', 'damage'], ['missile', 'damage']]) {
+    const fixture = scenario([0, 48, 6], {0: card, 41: 'blank'}, [3]);
+    fixture.players[2].hp = 0;
+    const {state, events} = round(fixture);
+    const result = events.find(event => event.type === effect);
+    assert.equal(result.target ?? result.player, 1, card);
+    assert.ok(!events.some(event => event.type === 'dice'), card);
+    assert.deepEqual(state.dice, [3], card);
+  }
+});
+
+test('Cluster Bomb still rolls parity against one opponent', () => {
+  for (const [roll, hp] of [[5, 9], [4, 10]]) {
+    const {state, events} = round(scenario([0, 48], {0: 'cluster'}, [3, roll]));
+    const parity = events.find(event => event.reason === 'parity');
+    assert.deepEqual(parity.rolls.map(die => die.value), [3, roll]);
+    assert.equal(state.players[1].hp, hp);
+  }
+});
+
 test('Pilfer consumes Shield, damages at the attacker health cap, and can take the last HP', () => {
   for (const shielded of [true, false]) {
     const fixture = scenario([0, 48], {0:'pilfer'}, [3]);
@@ -235,6 +256,31 @@ test('range includes diagonal Grenade and Bomb, Laser excludes diagonals, Rage s
     const result = round(fixture);
     assert.deepEqual(result.state.players.map(p => p.hp), hp);
     assert.deepEqual(result.state.players[0].held, ['rage']);
+  }
+});
+
+test('Rage doubles damage for every weapon, including Nuke and Pilfer, and Shield blocks the full hit', () => {
+  const weapons = [
+    ['grenade', [1, 2]], ['bomb', [1, 2]], ['nuke', [1, 2]], ['laser', [1, 2]],
+    ['cluster', [1, 2], [3, 5, 1]], ['missile', [1], [1, 6]], ['pilfer', [1], [1, 6]],
+  ];
+  for (const [card, targets, dice] of weapons) {
+    for (const [rage, shielded] of [[false, false], [true, false], [true, true]]) {
+      const fixture = scenario([0, 1, 7], {0: card}, dice);
+      fixture.players[0].hp = 8;
+      if (rage) fixture.players[0].held = ['rage', 'rage'];
+      if (shielded) fixture.players[1].held = ['shield'];
+
+      const {state, events} = round(fixture);
+      const amount = rage ? 2 : 1;
+      const hit = shielded ? targets.filter(id => id !== 1) : targets;
+      assert.deepEqual(events.filter(event => event.type === 'damage').map(event => [event.player, event.amount]),
+        hit.map(id => [id, amount]), card);
+      assert.deepEqual(state.players.slice(1).map(({id, hp}) => hp), [1, 2].map(id => hit.includes(id) ? 10 - amount : 10), card);
+      assert.deepEqual(state.players[0].held, rage ? ['rage'] : [], card);
+      assert.deepEqual(state.players[1].held, [], card);
+      assert.equal(state.players[0].hp, card === 'pilfer' && !shielded ? 8 + amount : 8, card);
+    }
   }
 });
 

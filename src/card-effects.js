@@ -31,7 +31,6 @@ function blocked(state, attacker, target, card, events) {
 function lowestOpponent(state, opponents, player, card, events) {
   const ids = opponents.map(opponent => opponent.id);
   const context = {player: player.id, card};
-  if (ids.length === 1 && card !== 'missile') rollPlayers(state, ids, 'target', events, {...context, marked: ids});
   const victim = rollPriority(state, ids, false, 'target', events, context);
   return state.players[victim];
 }

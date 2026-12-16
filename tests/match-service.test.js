@@ -1,0 +1,227 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createFirestoreMatchStore} from '../server/firestore-match-store.js';
+import {createMatchService} from '../server/match-service.js';
+
+function testDatabase() {
+  const documents = new Map();
+  const snapshot = id => {
+    const value = documents.get(id);
+    return {data: () => structuredClone(value)};
+  };
+  return {
+    collection: () => ({doc: id => ({
+      id,
+      create: value => {
+        assert.ok(!documents.has(id));
+        documents.set(id, structuredClone(value));
+      },
+      get: () => snapshot(id),
+    })}),
+    async runTransaction(run) {
+      // Retry against the latest value if a concurrent transaction changes the document.
+      while (true) {
+        let read;
+        let write;
+        const value = await run({
+          get: ({id}) => {
+            read = {id, value: documents.get(id)};
+            return snapshot(id);
+          },
+          set: ({id}, next) => { write = {id, next}; },
+        });
+        if (documents.get(read.id) !== read.value) continue;
+        if (write) documents.set(write.id, structuredClone(write.next));
+        return value;
+      }
+    },
+  };
+}
+
+function fixture(options) {
+  const store = createFirestoreMatchStore(testDatabase());
+  return {store, service: createMatchService(store, options)};
+}
+
+async function start(service) {
+  const host = await service.create('host-uid', 'Pip');
+  await service.join('guest-uid', host.inviteCode, 'Flint');
+  return host.id;
+}
+
+const commit = (id, cell, round = 1) => ({id, type: 'commit', cell, round});
+
+test('an invite seats one guest, rejects other identities, and supports retry', async () => {
+  const {service, store} = fixture();
+  const host = await service.create('host-uid', ' Pip ');
+  assert.equal(host.status, 'waiting');
+  assert.deepEqual(host.players, ['Pip']);
+  const stored = await store.read(host.id);
+  assert.ok(!JSON.stringify(stored).includes(host.inviteCode.split('.')[1]));
+  await assert.rejects(service.read(null, host.id), {code: 'unauthenticated'});
+  await assert.rejects(service.read('uninvited', host.id), {code: 'not-found'});
+  await assert.rejects(service.join('host-uid', host.inviteCode), {code: 'not-found'});
+  await assert.rejects(service.submit('host-uid', host.id, commit('early', 0)), {code: 'failed-precondition'});
+
+  const guest = await service.join('guest-uid', host.inviteCode, 'Flint');
+  assert.equal(guest.seat, 1);
+  assert.equal(guest.status, 'playing');
+  assert.deepEqual(guest.view.players.map(player => player.name), ['Pip', 'Flint']);
+  assert.deepEqual(await service.join('guest-uid', host.inviteCode), guest);
+  assert.ok(!JSON.stringify(guest).includes('-uid'));
+  await assert.rejects(service.join('other-uid', host.inviteCode), {code: 'not-found'});
+  await assert.rejects(service.submit('other-uid', host.id, commit('outsider', 0)), {code: 'not-found'});
+});
+
+test('expired invites cannot be redeemed and simultaneous guests cannot claim the same seat', async () => {
+  let time = 0;
+  const {service} = fixture({now: () => time});
+  const old = await service.create('host-uid');
+  time = old.inviteExpiresAt;
+  await assert.rejects(service.join('guest-uid', old.inviteCode), {code: 'not-found'});
+
+  const host = await service.create('host-uid');
+  const results = await Promise.allSettled([
+    service.join('first-uid', host.inviteCode),
+    service.join('second-uid', host.inviteCode),
+  ]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(results.find(result => result.status === 'rejected').reason.code, 'not-found');
+});
+
+test('the host sets the player count and a three-player match waits for its last seat', async () => {
+  const {service} = fixture();
+  for (const count of [1, 5, 2.5, '4', null]) {
+    await assert.rejects(service.create('host-uid', 'Pip', count), {code: 'invalid-argument'});
+  }
+  const host = await service.create('host-uid', 'Pip', 3);
+  const first = await service.join('first-uid', host.inviteCode);
+  assert.equal(first.count, 3);
+  assert.equal(first.status, 'waiting');
+  assert.equal(first.view, null);
+  assert.deepEqual(first.players, ['Pip', 'Player 2']);
+  assert.deepEqual(await service.join('first-uid', host.inviteCode), first);
+  await assert.rejects(service.submit('first-uid', host.id, commit('too-early', 48)), {code: 'failed-precondition'});
+  const second = await service.join('second-uid', host.inviteCode);
+  assert.equal(second.status, 'playing');
+  assert.deepEqual(second.view.players.map(player => player.pos), [0, 48, 6]);
+  assert.equal((await service.read('host-uid', host.id)).status, 'playing');
+});
+
+test('the same invite fills exactly three guest seats even with concurrent joins and retries', async () => {
+  const {service} = fixture();
+  const host = await service.create('host-uid', 'Pip', 4);
+  const uids = ['first-uid', 'second-uid', 'first-uid', 'third-uid', 'fourth-uid'];
+  const results = await Promise.allSettled(uids.map(uid => service.join(uid, host.inviteCode)));
+  const joined = results.filter(result => result.status === 'fulfilled');
+  assert.deepEqual([...new Set(joined.map(result => result.value.seat))].sort(), [1, 2, 3]);
+  assert.equal(results[0].value.seat, results[2].value.seat);
+  assert.equal(results.filter(result => result.status === 'rejected').length, 1);
+  assert.equal(results.find(result => result.status === 'rejected').reason.code, 'not-found');
+  const ready = await service.read('host-uid', host.id);
+  assert.equal(ready.revision, 3);
+  assert.deepEqual(ready.view.players.map(player => player.pos), [0, 48, 6, 42]);
+  await assert.rejects(service.join('late-uid', host.inviteCode), {code: 'not-found'});
+});
+
+test('a four-player round reveals together and the next round waits only for survivors', async () => {
+  const {service, store} = fixture();
+  const uids = ['host-uid', 'guest-a', 'guest-b', 'guest-c'];
+  const {id, inviteCode} = await service.create(uids[0], 'Pip', 4);
+  for (const uid of uids.slice(1)) await service.join(uid, inviteCode);
+  await store.transact(id, match => {
+    match.state.board.fill(null);
+    match.state.board[43] = 'mine';
+    match.state.players[3].hp = 1;
+    return {next: match};
+  });
+
+  const cells = [1, 47, 5, 43];
+  const commands = cells.map((cell, seat) => commit(`opening-${seat}`, cell));
+  await Promise.all(uids.slice(0, 3).map((uid, seat) => service.submit(uid, id, commands[seat])));
+  const waiting = await service.read(uids[3], id);
+  assert.deepEqual(waiting.view.ready, [true, true, true, false]);
+  assert.deepEqual(waiting.view.players.map(player => player.pos), [0, 48, 6, 42]);
+  assert.equal(waiting.ownCommit, null);
+  assert.deepEqual(Object.keys(waiting.events[0]).sort(), ['player', 'type']);
+
+  const [resolved, retry] = await Promise.all([
+    service.submit(uids[3], id, commands[3]),
+    service.submit(uids[3], id, commands[3]),
+  ]);
+  assert.deepEqual(resolved, retry);
+  assert.equal(resolved.revision, waiting.revision + 1);
+  assert.equal(resolved.events.filter(event => event.type === 'reveal').length, 1);
+  assert.deepEqual(resolved.events.find(event => event.type === 'reveal').moves.map(move => move.to), cells);
+  assert.equal(resolved.view.players[3].hp, 0);
+  assert.equal(resolved.view.round, 2);
+  await assert.rejects(service.submit(uids[3], id, commit('eliminated', cells[3], 2)), {code: 'failed-precondition'});
+
+  const nextRound = await Promise.all(uids.slice(0, 3).map((uid, seat) =>
+    service.submit(uid, id, commit(`survivor-${seat}`, cells[seat], 2))));
+  const reveals = nextRound.flatMap(snapshot => snapshot.events.filter(event => event.type === 'reveal'));
+  assert.equal(reveals.length, 1);
+  assert.deepEqual(reveals[0].moves.map(move => move.player), [0, 1, 2]);
+});
+
+test('the other player sees readiness alone until both moves are committed', async () => {
+  const {service} = fixture();
+  const id = await start(service);
+  const guestBefore = await service.read('guest-uid', id);
+  const first = await service.submit('host-uid', id, {...commit('opening', 1), player: 1, hp: 100});
+  assert.equal(first.ownCommit, 1);
+  assert.equal(first.view.players[0].hp, 10);
+  assert.deepEqual(first, await service.submit('host-uid', id, commit('opening', 1)));
+  await assert.rejects(service.submit('host-uid', id, commit('opening', 7)), {code: 'invalid-argument'});
+
+  const guest = await service.read('guest-uid', id);
+  assert.deepEqual(guest.view, {...guestBefore.view, ready: [true, false]});
+  assert.equal(guest.ownCommit, null);
+  assert.deepEqual(guest.events, [{type: 'commit', player: 0}]);
+  for (const key of ['deck', 'discard', 'seed', 'dice', 'commits']) assert.ok(!(key in guest.view));
+
+  const last = await service.submit('guest-uid', id, commit('guest-opening', 48));
+  assert.deepEqual(last.events.find(event => event.type === 'reveal').moves, [
+    {player: 0, from: 0, to: 1}, {player: 1, from: 48, to: 48},
+  ]);
+  await assert.rejects(service.submit('host-uid', id, commit('stale', 7)), {code: 'failed-precondition'});
+});
+
+test('concurrent commits and a duplicate request resolve the round once', async () => {
+  const {service} = fixture();
+  const id = await start(service);
+  const [host, guest, retry] = await Promise.all([
+    service.submit('host-uid', id, commit('host-commit', 0)),
+    service.submit('guest-uid', id, commit('guest-commit', 48)),
+    service.submit('guest-uid', id, commit('guest-commit', 48)),
+  ]);
+  assert.deepEqual(guest, retry);
+  assert.equal(host.revision + 1, guest.revision);
+  assert.equal(guest.view.round, 2);
+  assert.equal(guest.events.filter(event => event.type === 'reveal').length, 1);
+  assert.equal((await service.read('host-uid', id)).revision, guest.revision);
+});
+
+test('pending choices survive a reconnect and only the acting seat can play them', async () => {
+  const {service, store} = fixture();
+  const id = await start(service);
+  await store.transact(id, match => {
+    match.state.board.fill(null);
+    match.state.board[1] = match.state.board[20] = 'portal';
+    return {next: match};
+  });
+
+  await service.submit('host-uid', id, commit('portal-move', 1));
+  const guest = await service.submit('guest-uid', id, commit('wait', 48));
+  const reconnected = createMatchService(store);
+  const host = await reconnected.read('host-uid', id);
+  const action = {id: 'portal-exit', type: 'choose', choice: host.view.choice.id, round: 1, cell: 20};
+  assert.equal(host.view.choice.type, 'portal');
+  assert.deepEqual(host.view.legal, [20]);
+  assert.deepEqual(guest.view.legal, []);
+  assert.ok(!('options' in guest.events.find(event => event.type === 'choice')));
+  await assert.rejects(reconnected.submit('guest-uid', id, action), {code: 'failed-precondition'});
+  const resolved = await reconnected.submit('host-uid', id, action);
+  assert.equal(resolved.view.players[0].pos, 20);
+  assert.equal(resolved.view.round, 2);
+});
