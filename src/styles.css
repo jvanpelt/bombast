@@ -87,7 +87,27 @@ bombast-player-panel.acting-player {
   box-shadow: 0 0 0 1px var(--player);
 }
 .acting-player .held small { color: #faf1de; font-size: 10px; font-weight: 800; margin-left: auto; }
-.tile.acting-tile .piece { inset: 7%; z-index: 1; }
+.tile.acting-tile { z-index: 1; }
+.fx { z-index: 2; }
+
+.turn-focus {
+  --turn-scale: 1.38;
+  position: absolute;
+  inset: -2px;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  transform: scale(var(--turn-scale));
+  transform-origin: center;
+  pointer-events: none;
+}
+
+.turn-focus.with-face {
+  border-color: var(--face-color);
+  background: #f5f4ef;
+  box-shadow: 0 5px 12px #0008, 0 0 0 1px #192128;
+}
+.turn-focus .symbol { opacity: 1; }
+.turn-focus .piece { inset: 14%; }
 
 .tile.revealed-destination { outline: 2px solid #f6b04b; outline-offset: -2px; }
 .tile.playing-cell { outline: 2px solid #f6b04b; outline-offset: -4px; }
@@ -113,6 +133,11 @@ bombast-player-panel.acting-player {
 
 @media (prefers-reduced-motion: no-preference) {
   .card-reveal .played-card { animation: show-card 530ms ease-out both; }
+  .turn-focus.lift-reveal { animation: lift-turn 420ms ease-out both; }
+  @keyframes lift-turn {
+    from { transform: scale(1); }
+    to { transform: scale(var(--turn-scale)); }
+  }
   @keyframes show-card {
     from { transform: perspective(180px) rotateY(-72deg) scale(.9); opacity: .3; }
     to { transform: perspective(180px) rotateY(0) scale(1); opacity: 1; }

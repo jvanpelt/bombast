@@ -148,9 +148,6 @@ export function animateBeat(board, frame) {
   if (frame.kind === 'card' && frame.card !== 'blank') {
     const [cell] = frame.focus;
     label(field, cell, CARDS[frame.card].name, 'card-callout');
-    if (animate) field.piece(cell)?.animate([
-      {transform:'translateY(0)'}, {transform:'translateY(-5px) scale(1.07)'}, {transform:'translateY(0)'},
-    ], {duration:585, easing:'ease-out'});
   }
   if (frame.kind === 'effect') showAttack(field, frame, animate);
   showMovement(field, frame, animate);

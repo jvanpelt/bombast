@@ -6,6 +6,17 @@ const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
 export const escape = value => String(value).replace(/[&<>"']/g, char => entities[char]);
 const phaseColors = ['health','portal','shield','bomb','mine'].map(id => CARDS[id].color);
 const cube = player => `<span class="piece" aria-hidden="true" style="--player:${player.color}"><i></i><b></b><em></em></span>`;
+const choiceCards = {portal:'portal', control:'control'};
+
+function boardFace(id, occupied) {
+  return id && id !== 'blank' ? `<span class="symbol ${occupied ? 'occupied' : ''}">${icon(id)}</span>` : '';
+}
+
+function liftedPiece(player, id, reveal) {
+  const color = CARDS[id]?.color;
+  return `<span class="turn-focus ${color ? 'with-face' : ''} ${reveal ? 'lift-reveal' : ''}" aria-hidden="true"
+    ${color ? `style="--face-color:${color}"` : ''}>${boardFace(id, true)}${cube(player)}</span>`;
+}
 
 class BombastBoard extends HTMLElement {
   draw(view, selected, viewer, developer, frame) {
@@ -21,17 +32,18 @@ class BombastBoard extends HTMLElement {
       const focused = frame?.focus?.includes(cell);
       const affected = frame?.affected?.includes(cell);
       const acting = player && player.id === (frame?.actor ?? view.choice?.player);
+      const rememberedCard = frame?.cardCell === cell ? frame.card : choiceCards[view.choice?.type];
       const classes = ['tile', !card && 'empty', legal && 'legal', extended && 'extended',
         claims.length && 'revealed-destination', focused && 'playing-cell', affected && 'affected-cell',
         acting && 'acting-tile',
-        inArea && 'effect-area', frame?.kind === 'effect' && !inArea && !focused && !affected && 'outside-effect',
+        inArea && 'effect-area', frame?.kind === 'effect' && !inArea && !focused && !affected && !acting && 'outside-effect',
         selected === cell && 'selected', view.choice?.from === cell && 'choice-origin'].filter(Boolean).join(' ');
       return `<button class="${classes}" data-cell="${cell}" aria-pressed="${selected === cell}"
         style="--card:${card?.color ?? '#7a7f86'}"
         aria-label="${coordinates(cell)}, ${card?.name ?? 'Empty'}${player ? ', '+escape(player.name) : ''}${extended ? ', uses Long Jump' : ''}${claimNames.length ? ', chosen by '+escape(claimNames.join(', ')) : ''}"
         ${legal || developer ? '' : 'disabled'}>
-        ${card && id !== 'blank' ? `<span class="symbol ${player ? 'occupied' : ''}">${icon(id)}</span>` : ''}
-        ${player ? cube(player) : ''}
+        ${acting ? liftedPiece(player, id ?? rememberedCard, frame?.kind === 'card')
+          : boardFace(id, Boolean(player)) + (player ? cube(player) : '')}
         ${claims.length ? `<span class="move-claims" aria-hidden="true">${claims.map(move =>
           '<i style="--player:'+view.players[move.player].color+'"></i>').join('')}</span>` : ''}
       </button>`;

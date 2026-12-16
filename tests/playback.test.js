@@ -44,12 +44,16 @@ test('reveals the played card, clears its tile until refill, and applies HP in t
   const cards = frames.filter(frame => frame.kind === 'card');
   assert.deepEqual(cards.map(frame => frame.card), ['health', 'missile', 'mine']);
   assert.equal(cards[0].title, 'You play Health');
+  assert.equal(cards[0].cardCell, 0);
   assert.equal(cards[0].view.board[0], null);
   assert.equal(cards[0].view.board[6], 'missile');
   assert.equal(cards[0].view.players[0].hp, 9);
   assert.equal(frames.find(frame => frame.kind === 'result' && frame.card === 'health').view.players[0].hp, 10);
   assert.equal(cards[1].view.board[0], null);
-  assert.equal(frames.find(frame => frame.kind === 'dice' && frame.card === 'missile').view.players[0].hp, 10);
+  const missile = frames.filter(frame => frame.card === 'missile');
+  assert.deepEqual(missile.map(frame => frame.kind), ['card', 'dice', 'effect', 'result']);
+  assert.ok(missile.every(frame => frame.cardCell === 6 && frame.view.board[6] === null));
+  assert.equal(missile.find(frame => frame.kind === 'dice').view.players[0].hp, 10);
   assert.equal(cards[2].view.players[0].hp, 9);
   assert.equal(frames.at(-1).kind, 'refill');
   assert.deepEqual(frames.at(-1).view.board, last.state.board);
@@ -91,6 +95,7 @@ test('plays the Portal reveal before pausing and shows travel only after an exit
   const chosen = applyAction(paused.state, {type:'choose', player:0, round:1, choice:paused.state.choice.id, cell:14});
   const after = framesFor(paused.state, chosen);
   assert.equal(after[0].kind, 'travel');
+  assert.equal(after[0].cardCell, 14);
   assert.equal(after[0].view.players[0].pos, 14);
   assert.equal(after[0].view.board[14], null);
   assert.equal(after.at(-1).kind, 'refill');

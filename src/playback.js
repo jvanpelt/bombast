@@ -120,6 +120,7 @@ export function buildPlayback(before, after, events) {
       title: cardCue?.title ?? titles[event.reason],
       detail: rules[event.reason],
       rolls: event.rolls, card: cardCue?.card, actor: cardCue?.actor,
+      cardCell: cardCue?.cardCell,
       focus: cardCue?.focus ?? (event.cell === undefined ? [] : [event.cell]),
       phase: event.phase,
       spoken: `${describeEvent(event, display.players)} ${rules[event.reason]}.`,
@@ -175,7 +176,7 @@ export function buildPlayback(before, after, events) {
         const cue = {
           title: blank ? `${actor(player, 'land', 'lands')} on Blank` : `${actor(player, 'play', 'plays')} ${info.name}`,
           statement: info.phase === 3 ? `Attacks with ${info.name}!` : blank ? 'Lands on Blank' : `Plays ${info.name}`,
-          card, actor: player, focus: [cell],
+          card, cardCell: cell, actor: player, focus: [cell],
         };
         apply(event);
         frame({kind: 'card', ...cue, duration: blank ? timing.blank : timing.card});
@@ -218,6 +219,7 @@ export function buildPlayback(before, after, events) {
         apply(event);
         frame({
           kind: 'travel', card, actor: event.player,
+          cardCell: display.players[event.player].pos,
           title: card === 'portal' ? `${actor(player, 'take', 'takes')} the portal` : `${actor(event.player, 'move', 'moves')} ${name(player)}`,
           statement: card === 'portal' ? 'Takes the portal' : `Moves ${name(player)}`,
           focus: [event.from], affected: [event.to], duration: timing.travel,
@@ -230,6 +232,7 @@ export function buildPlayback(before, after, events) {
         apply(event);
         frame({
           kind: 'result', card: event.card, actor: event.player, title: `${actor(event.player, 'are', 'is')} frozen`,
+          cardCell: display.players[event.player].pos,
           detail: `${CARDS[event.card].name} is discarded`, focus: [display.players[event.player].pos], duration: timing.result,
         });
         break;
