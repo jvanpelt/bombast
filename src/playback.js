@@ -11,6 +11,11 @@ const areaDescriptions = {
   laser: 'The beam crosses its row and column', mine: 'The mine detonates',
 };
 
+const timing = {
+  phase: 550, reveal: 940, move: 730, stay: 480, dice: 1050, card: 930, blank: 600,
+  placement: 900, consume: 800, attack: 710, missile: 900, result: 1080, travel: 980, refill: 650,
+};
+
 function applyToDisplay(display, event, finalBoard) {
   const player = display.players[event.player];
   const target = display.players[event.target];
@@ -77,6 +82,7 @@ export function buildPlayback(before, after, events) {
     phase: before.phase,
   };
   const frames = [];
+  let visiblePhase = before.phase;
   const name = id => display.players[id].name;
   const actor = (id, second, third) => name(id) + ' ' + (name(id) === 'You' ? second : third);
   const apply = event => applyToDisplay(display, event, after.board);
@@ -92,7 +98,14 @@ export function buildPlayback(before, after, events) {
     });
   }
 
+  function introducePhase(phase) {
+    if (!PHASES[phase] || phase === visiblePhase) return;
+    visiblePhase = phase;
+    frame({kind: 'phase', phase, title: `${PHASES[phase]} phase`, duration: timing.phase});
+  }
+
   function dice(event, cardCue) {
+    if (event.reason === 'category') introducePhase(event.phase);
     const titles = {
       collision: 'Contested move', fallback: 'Contested return', 'displacement-order': 'Placement priority',
       category: `${PHASES[event.phase] ?? 'Card'} priority`, target: 'Roll for target', parity: 'Roll for matching parity',
@@ -100,16 +113,16 @@ export function buildPlayback(before, after, events) {
     const rules = {
       collision: 'High roll keeps the cell', fallback: 'High roll takes the cell',
       'displacement-order': 'High roll places first', category: 'High roll acts first',
-      target: 'Low roll is targeted', parity: 'Opponents match the attacker’s parity',
+      target: 'Low roll is targeted', parity: 'Match the attacker’s parity',
     };
     frame({
-      kind: 'dice', duration: 690,
+      kind: 'dice', duration: timing.dice,
       title: cardCue?.title ?? titles[event.reason],
       detail: rules[event.reason],
       rolls: event.rolls, card: cardCue?.card, actor: cardCue?.actor,
       focus: cardCue?.focus ?? (event.cell === undefined ? [] : [event.cell]),
-      phase: cardCue?.phase ?? event.phase,
-      spoken: describeEvent(event, display.players),
+      phase: event.phase,
+      spoken: `${describeEvent(event, display.players)} ${rules[event.reason]}.`,
     });
   }
 
@@ -118,10 +131,11 @@ export function buildPlayback(before, after, events) {
     switch (event.type) {
       case 'phase':
         display.phase = event.phase;
+        introducePhase(event.phase);
         break;
       case 'reveal':
         frame({
-          kind: 'reveal', title: 'Moves revealed', duration: 660,
+          kind: 'reveal', title: 'Moves revealed', duration: timing.reveal,
           claims: event.moves, spoken: describeEvent(event, display.players),
         });
         break;
@@ -135,32 +149,36 @@ export function buildPlayback(before, after, events) {
         const motion = moves.filter(move => move.from !== move.to);
         frame({
           kind: 'move', title: motion.length ? 'Pieces move' : 'Everyone stays',
-          duration: motion.length ? 490 : 340, motion,
+          duration: motion.length ? timing.move : timing.stay, motion,
         });
         break;
       }
       case 'displace':
         frame({
           kind: 'travel', actor: event.player, title: `${actor(event.player, 'place', 'places')} ${name(event.target)}`,
-          spoken: describeEvent(event, display.players), focus: [event.from], affected: [event.to], duration: 640,
+          statement: `Places ${name(event.target)}`,
+          spoken: describeEvent(event, display.players), focus: [event.from], affected: [event.to], duration: timing.placement,
         });
         break;
       case 'consume':
         apply(event);
         frame({
           kind: 'result', title: `${actor(event.player, 'use', 'uses')} ${CARDS[event.card].name}`,
-          card: event.card, actor: event.player, focus: [display.players[event.player].pos], duration: 550,
+          statement: `Uses ${CARDS[event.card].name}`, card: event.card, actor: event.player,
+          focus: [display.players[event.player].pos], duration: timing.consume,
         });
         break;
       case 'card': {
         const {card, cell, player} = event;
         const info = CARDS[card];
+        const blank = card === 'blank';
         const cue = {
-          title: card === 'blank' ? `${actor(player, 'land', 'lands')} on Blank` : `${actor(player, 'play', 'plays')} ${info.name}`,
+          title: blank ? `${actor(player, 'land', 'lands')} on Blank` : `${actor(player, 'play', 'plays')} ${info.name}`,
+          statement: info.phase === 3 ? `Attacks with ${info.name}!` : blank ? 'Lands on Blank' : `Plays ${info.name}`,
           card, actor: player, focus: [cell],
         };
         apply(event);
-        frame({kind: 'card', ...cue, duration: card === 'blank' ? 430 : 620});
+        frame({kind: 'card', ...cue, duration: blank ? timing.blank : timing.card});
         const results = [];
         for (let followup = events[index + 1]; followup && cardFollowups.has(followup.type); followup = events[index + 1]) {
           if (followup.type === 'dice' && !['target', 'parity'].includes(followup.reason)) break;
@@ -173,7 +191,7 @@ export function buildPlayback(before, after, events) {
           const area = attackArea(card, cell);
           if (area || impacts.length) {
             frame({
-              kind: 'effect', ...cue, duration: card === 'missile' ? 590 : 460,
+              kind: 'effect', ...cue, duration: card === 'missile' ? timing.missile : timing.attack,
               detail: areaDescriptions[card] ?? `Targeting ${impacts.map(impact => name(impact.player)).join(', ')}`,
               area: area ?? [], affected: affectedCells(impacts, display.players),
               transfer: card === 'pilfer' && results.some(result => result.type === 'heal'),
@@ -188,7 +206,7 @@ export function buildPlayback(before, after, events) {
         if (card === 'health' && !results.length) audience.push('Already at full health');
         if (!audience.length) break;
         frame({
-          kind: 'result', ...cue, detail: audience.join(' · '), duration: 790, results,
+          kind: 'result', ...cue, detail: audience.join(' · '), duration: timing.result, results,
           affected: affectedCells(results, display.players),
         });
         break;
@@ -201,7 +219,8 @@ export function buildPlayback(before, after, events) {
         frame({
           kind: 'travel', card, actor: event.player,
           title: card === 'portal' ? `${actor(player, 'take', 'takes')} the portal` : `${actor(event.player, 'move', 'moves')} ${name(player)}`,
-          focus: [event.from], affected: [event.to], duration: 710,
+          statement: card === 'portal' ? 'Takes the portal' : `Moves ${name(player)}`,
+          focus: [event.from], affected: [event.to], duration: timing.travel,
           motion: [{player, from: event.from, to: event.to}],
           spoken: describeEvent(event, display.players),
         });
@@ -210,14 +229,14 @@ export function buildPlayback(before, after, events) {
       case 'skip':
         apply(event);
         frame({
-          kind: 'result', card: event.card, title: `${actor(event.player, 'are', 'is')} frozen`,
-          detail: `${CARDS[event.card].name} is discarded`, focus: [display.players[event.player].pos], duration: 720,
+          kind: 'result', card: event.card, actor: event.player, title: `${actor(event.player, 'are', 'is')} frozen`,
+          detail: `${CARDS[event.card].name} is discarded`, focus: [display.players[event.player].pos], duration: timing.result,
         });
         break;
       case 'refill':
         apply(event);
         if (event.cells.length) {
-          frame({kind: 'refill', title: 'Board refilled', phase: null, affected: event.cells, duration: 460});
+          frame({kind: 'refill', title: 'Board refilled', phase: null, affected: event.cells, duration: timing.refill});
         }
         break;
     }

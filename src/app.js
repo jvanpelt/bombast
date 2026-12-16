@@ -321,7 +321,7 @@ class BombastApp extends HTMLElement {
     const board = this.querySelector('.board-wrap');
     animateBeat(board, {kind:'effect', card:'missile', focus:[from], affected:[to], area:[]});
     const overlay = board.querySelector('.fx');
-    setTimeout(() => overlay.replaceChildren(), 630);
+    setTimeout(() => overlay.replaceChildren(), 900);
   }
 }
 

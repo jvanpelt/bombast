@@ -57,13 +57,19 @@ test('reveals the played card, clears its tile until refill, and applies HP in t
   assert.deepEqual(second.state, before);
 });
 
-test('category dice get their own cue after the previous card', () => {
+test('a phase lights up before its priority dice and before its first card is played', () => {
   const state = setup({0:'health', 6:'shield', 42:'jump'}, [0, 6, 42], [2, 6]);
   const first = commit(state, 0);
   const second = commit(first.state, 1);
   const last = commit(second.state, 2);
   const frames = framesFor(second.state, last);
   const priority = frames.find(frame => frame.kind === 'dice');
+  const phaseCues = frames.filter(frame => frame.kind === 'phase');
+  const strategy = frames[frames.indexOf(priority) - 1];
+  assert.deepEqual(phaseCues.map(frame => frame.view.phase), [0, 2]);
+  assert.equal(strategy.title, 'Strategy phase');
+  assert.equal(strategy.view.board[6], 'shield');
+  assert.ok(strategy.duration > 0 && strategy.duration < priority.duration);
   assert.equal(priority.title, 'Strategy priority');
   assert.equal(priority.view.phase, 2);
   assert.deepEqual(priority.rolls, [{player:2,value:2}, {player:1,value:6}]);
@@ -76,7 +82,7 @@ test('plays the Portal reveal before pausing and shows travel only after an exit
   const paused = commit(first.state, 1);
   const frames = framesFor(first.state, paused);
   assert.equal(paused.events.find(event => event.type === 'choice').choiceType, 'portal');
-  assert.deepEqual(frames.map(frame => frame.kind), ['reveal', 'move', 'card', 'result']);
+  assert.deepEqual(frames.map(frame => frame.kind), ['reveal', 'move', 'phase', 'card', 'result']);
   assert.equal(frames.at(-1).view.board[0], null);
   assert.equal(frames.at(-1).view.board[14], 'portal');
   assert.equal(frames.at(-1).view.players[0].pos, 0);
@@ -101,6 +107,7 @@ test('shows the Laser path and its actual targets before damage or Shield consum
   const beam = frames.find(frame => frame.kind === 'effect');
   const hit = frames.find(frame => frame.kind === 'result' && frame.card === 'laser');
   assert.equal(beam.card, 'laser');
+  assert.equal(beam.statement, 'Attacks with Laser!');
   assert.equal(beam.area.length, 13);
   assert.ok(beam.area.includes(21) && beam.area.includes(3));
   assert.ok(!beam.area.includes(16));

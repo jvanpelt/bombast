@@ -5,6 +5,7 @@ import {icon} from './icons.js';
 const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
 export const escape = value => String(value).replace(/[&<>"']/g, char => entities[char]);
 const phaseColors = ['health','portal','shield','bomb','mine'].map(id => CARDS[id].color);
+const cube = player => `<span class="piece" aria-hidden="true" style="--player:${player.color}"><i></i><b></b><em></em></span>`;
 
 class BombastBoard extends HTMLElement {
   draw(view, selected, viewer, developer, frame) {
@@ -30,7 +31,7 @@ class BombastBoard extends HTMLElement {
         aria-label="${coordinates(cell)}, ${card?.name ?? 'Empty'}${player ? ', '+escape(player.name) : ''}${extended ? ', uses Long Jump' : ''}${claimNames.length ? ', chosen by '+escape(claimNames.join(', ')) : ''}"
         ${legal || developer ? '' : 'disabled'}>
         ${card && id !== 'blank' ? `<span class="symbol ${player ? 'occupied' : ''}">${icon(id)}</span>` : ''}
-        ${player ? '<span class="piece" aria-hidden="true" style="--player:'+player.color+'"><i></i><b></b><em></em></span>' : ''}
+        ${player ? cube(player) : ''}
         ${claims.length ? `<span class="move-claims" aria-hidden="true">${claims.map(move =>
           '<i style="--player:'+view.players[move.player].color+'"></i>').join('')}</span>` : ''}
       </button>`;
@@ -40,17 +41,22 @@ class BombastBoard extends HTMLElement {
 
 export function actionBanner(frame, status) {
   if (!frame) return `<div class="status">${escape(status)}</div>`;
+  if (frame.kind === 'phase') return '<div class="status" data-beat="phase"></div>';
   const card = CARDS[frame.card];
+  const player = frame.view.players[frame.actor];
+  const copy = (frame.kind === 'dice' || frame.kind === 'result') && frame.detail
+    ? frame.detail : frame.statement ?? frame.title;
   const rolls = frame.rolls?.map(({player, value}) => {
     const roller = frame.view.players[player];
     return `<span class="die-result" style="--player:${roller.color}">${escape(roller.name)} <b>${value}</b></span>`;
   }).join('') ?? '';
-  return `<div class="status round-cue ${frame.kind === 'card' ? 'card-reveal' : ''}" data-beat="${frame.kind}"
+  const icons = card ? 'with-card' : player ? 'with-player' : '';
+  return `<div class="status round-cue ${icons} ${frame.kind === 'card' ? 'card-reveal' : ''}" data-beat="${frame.kind}"
     style="--cue:${card?.color ?? '#f6b04b'}">
+    ${player ? `<span class="cue-actor" aria-hidden="true">${cube(player)}</span>` : ''}
     ${card ? `<span class="played-card" aria-hidden="true">${icon(frame.card)}</span>` : ''}
     <div class="cue-copy">
-      <strong>${escape(frame.title)}</strong>
-      ${frame.detail ? `<span class="cue-detail">${escape(frame.detail)}</span>` : ''}
+      <strong>${escape(copy)}</strong>
       ${rolls ? `<span class="dice-results">${rolls}</span>` : ''}
     </div>
   </div>`;

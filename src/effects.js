@@ -86,10 +86,10 @@ function showAttack(field, frame, animate) {
   if (frame.area.length) drawArea(field, frame, origin);
   for (const target of frame.affected) {
     ring(field, target, 'target-ring');
-    if (frame.card === 'missile') trail(field, origin, target, 'weapon-trail', animate, 410);
+    if (frame.card === 'missile') trail(field, origin, target, 'weapon-trail', animate, 640);
     if (frame.card === 'pilfer') {
       trail(field, origin, target, 'pilfer-trail', false);
-      if (frame.transfer) trail(field, target, origin, 'transfer-trail', animate, 340);
+      if (frame.transfer) trail(field, target, origin, 'transfer-trail', animate, 510);
     }
   }
 }
@@ -111,7 +111,7 @@ function showMovement(field, frame, animate) {
     const animation = frame.card === 'portal'
       ? [{opacity:0, transform:'scale(.2)'}, {opacity:1, transform:'scale(1.08)'}, {transform:'scale(1)'}]
       : [{transform:`translate(${start.x-end.x}px, ${start.y-end.y}px)`}, {transform:'translate(0, 0)'}];
-    piece.animate(animation, {duration:380, easing:'ease-out'});
+    piece.animate(animation, {duration:530, easing:'ease-out'});
   }
 }
 
@@ -136,7 +136,7 @@ function showResults(field, frame, animate) {
     if (tone === 'damage' && animate) {
       field.piece(cell)?.animate([
         {transform:'translateX(0)'}, {transform:'translateX(4px)'}, {transform:'translateX(-3px)'}, {transform:'translateX(0)'},
-      ], {duration:210});
+      ], {duration:300});
     }
   }
 }
@@ -150,7 +150,7 @@ export function animateBeat(board, frame) {
     label(field, cell, CARDS[frame.card].name, 'card-callout');
     if (animate) field.piece(cell)?.animate([
       {transform:'translateY(0)'}, {transform:'translateY(-5px) scale(1.07)'}, {transform:'translateY(0)'},
-    ], {duration:420, easing:'ease-out'});
+    ], {duration:585, easing:'ease-out'});
   }
   if (frame.kind === 'effect') showAttack(field, frame, animate);
   showMovement(field, frame, animate);
