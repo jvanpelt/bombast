@@ -243,6 +243,7 @@ bombast-player-panel.acting-player {
 .tile.revealed-destination { outline: 2px solid #f6b04b; outline-offset: -2px; }
 .tile.playing-cell { outline: 2px solid #f6b04b; outline-offset: -4px; }
 .tile.affected-cell { box-shadow: inset 0 0 0 2px #f6b04b; }
+.tile.damage-cell { box-shadow: inset 0 0 0 2px #ff6b72; }
 .move-claims {
   position: absolute;
   inset-inline: 2px;
@@ -302,10 +303,7 @@ bombast-player-panel.acting-player {
   .status { block-size: 56px; margin-bottom: 4px; }
 }
 
-.tile.effect-area { background-image: linear-gradient(#eb833020, #eb833020); }
-.board-wrap:has(.blast-bomb, .blast-nuke) .tile.effect-area {
-  background-image: linear-gradient(#db212720, #db212720);
-}
+.tile.effect-area { background-image: linear-gradient(#db212720, #db212720); }
 .tile.outside-effect { filter: saturate(.62) brightness(.81); }
 
 .effect-ring {
@@ -326,14 +324,14 @@ bombast-player-panel.acting-player {
   border-color: #82c8fb;
 }
 .effect-ring.shielded { box-shadow: inset 0 0 0 3px #8cc6ff55; }
-.target-ring { color: #ffce7e; border-style: dashed; }
+.target-ring { color: #ff6b72; border-style: dashed; }
 .portal-ring { color: #a0f8ae; box-shadow: 0 0 8px #2caa68; }
 .control-ring { color: #aed4ff; border-style: dashed; }
 
 .laser-beam {
   position: absolute;
-  background: #ffd497;
-  box-shadow: 0 0 0 1px #e77843, 0 0 11px #e77843;
+  background: #ffc3c6;
+  box-shadow: 0 0 0 1px #f12732, 0 0 11px #f12732;
   border-radius: 2px;
 }
 .laser-beam.horizontal { height: 3px; left: 0; translate: 0 -50%; }
@@ -341,14 +339,8 @@ bombast-player-panel.acting-player {
 
 .blast-field {
   position: absolute;
-  border: 2px solid #ffc089;
+  border: 2px solid #ff6b72;
   border-radius: 6px;
-  box-shadow: inset 0 0 14px #ffad6755;
-  background: #f29a4826;
-}
-.blast-mine { border-color: #ff9e88; background: #ed635538; }
-.blast-bomb, .blast-nuke {
-  border-color: #ff6b72;
   box-shadow: inset 0 0 14px #ff343466;
   background: #f1273240;
 }
@@ -356,7 +348,7 @@ bombast-player-panel.acting-player {
 .effect-trail, .effect-shot { position: absolute; }
 .effect-trail {
   height: 0;
-  border-top: 2px dashed #ffce7e;
+  border-top: 2px dashed #ff6b72;
   transform-origin: left center;
   opacity: .9;
 }
@@ -367,8 +359,8 @@ bombast-player-panel.acting-player {
   width: 9px;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: #fff1cb;
-  box-shadow: 0 0 8px 2px #ff9d53;
+  background: #ffd0d3;
+  box-shadow: 0 0 8px 2px #f12732;
 }
 .effect-shot.transfer-trail { background: #ddffc6; box-shadow: 0 0 8px 2px #9ade77; }
 

@@ -58,6 +58,8 @@ class BombastBoard extends HTMLElement {
   draw(view, selected, viewer, developer, frame) {
     const planner = view.stage === 'planning' ? view.players[viewer] : null;
     const dice = new Map(frame?.dice?.map(die => [die.player, die]));
+    const damaged = new Set(frame?.results?.filter(event => event.type === 'damage')
+      .map(event => view.players[event.player].pos));
     this.innerHTML = view.board.map((id, cell) => {
       const player = view.players.find(player => player.hp && player.pos === cell);
       const die = player && dice.get(player.id);
@@ -71,10 +73,11 @@ class BombastBoard extends HTMLElement {
       const inArea = frame?.area?.includes(cell);
       const focused = frame?.focus?.includes(cell);
       const affected = frame?.affected?.includes(cell);
+      const damage = damaged.has(cell) || (affected && frame?.kind === 'effect');
       const acting = player && player.id === (frame?.actor ?? view.choice?.player);
       const rememberedCard = frame?.cardCell === cell ? frame.card : choiceCards[view.choice?.type];
       const classes = ['tile', !card && 'empty', legal && 'legal', extended && 'extended',
-        claims.length && 'revealed-destination', focused && 'playing-cell', affected && 'affected-cell',
+        claims.length && 'revealed-destination', focused && 'playing-cell', affected && 'affected-cell', damage && 'damage-cell',
         acting && 'acting-tile',
         inArea && 'effect-area', frame?.kind === 'effect' && !inArea && !focused && !affected && !acting && 'outside-effect',
         selected === cell && 'selected', view.choice?.from === cell && 'choice-origin'].filter(Boolean).join(' ');

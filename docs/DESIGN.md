@@ -32,8 +32,8 @@ CSS, SVG and native Web Animations API (WAAPI) preferred. Canvas particles or GS
 |---|---|
 | Move/reveal | All committed pieces move together, slide or hop to resolved positions; collision dice/feedback makes result clear. |
 | Missile | Target reticle (~200ms), stylized projectile arcs/trail (~400ms), impact burst/shake (~250ms), floating −1/−2 and HP segment update (~350ms); ~1.2s total illustrative. Shield changes hit effect. |
-| Laser | Bright row/column beams, affected opponents visible. |
-| Grenade/Bomb | Expanding square/radius shockwave, highlight radius 1/2 affected cells. |
+| Laser | Red row and column beams with affected opponents visible. |
+| Grenade/Bomb | Expanding red shockwave over the affected cells within radius 1 or 2. |
 | Nuke | Board-wide stylized wave, avoid intense strobing. |
 | Cluster Bomb | Dice parity shown, simultaneous small bursts at matched opponents. |
 | Pilfer | Health cube travels from target to attacker (only successful transfer). |
