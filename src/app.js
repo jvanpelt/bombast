@@ -1,6 +1,7 @@
 import {distance} from './engine.js';
-import {escape} from './components.js';
-import {animateRound} from './effects.js';
+import {actionBanner, escape} from './components.js';
+import {animateBeat} from './effects.js';
+import {buildPlayback} from './playback.js';
 import {coordinates} from './game-log.js';
 import {localView, nextActor, playLocal, startLocal} from './local-game.js';
 import {resumeLocal, saveLocal} from './storage.js';
@@ -14,6 +15,7 @@ class BombastApp extends HTMLElement {
   message = '';
   developer = null;
   generation = 0;
+  playback = null;
 
   connectedCallback() {
     this.innerHTML = '<div class="screen"></div><div class="sr-only" role="status" aria-atomic="true"></div>';
@@ -25,12 +27,17 @@ class BombastApp extends HTMLElement {
     if (TEST_BUILD) {
       import('./dev-tools.js').then(({DeveloperTools}) => {
         this.developer = new DeveloperTools();
-        if (this.game) this.render();
+        if (this.game && !this.playback) this.render();
       }).catch(() => {});
     }
   }
 
+  disconnectedCallback() {
+    this.stopPlayback();
+  }
+
   home() {
+    this.stopPlayback();
     this.generation++;
     this.game = null;
     this.handoff = false;
@@ -55,6 +62,7 @@ class BombastApp extends HTMLElement {
   }
 
   load(game, message = '') {
+    this.stopPlayback();
     this.generation++;
     this.game = game;
     this.handoff = game.mode === 'pass' && game.state.stage !== 'ended';
@@ -78,7 +86,10 @@ class BombastApp extends HTMLElement {
   persist() {
     const savedGame = this.game;
     return saveLocal(savedGame).then(() => true, () => {
-      if (savedGame === this.game) this.notice('This browser could not save the game.');
+      if (savedGame === this.game) {
+        this.message = 'This browser could not save the game.';
+        if (!this.playback) this.render();
+      }
       return false;
     });
   }
@@ -106,19 +117,23 @@ class BombastApp extends HTMLElement {
     return 'Select a destination, then commit.';
   }
 
-  render() {
+  render(preservedLog) {
     if (!this.game) return;
-    const view = localView(this.game, this.viewer);
+    const frame = this.playback?.frames[this.playback.index];
+    const view = frame?.view ?? localView(this.game, this.viewer);
+    const viewer = frame ? null : this.viewer;
+    const editing = !frame && this.editing;
     const focused = document.activeElement;
     const focusSelector = this.contains(focused) && (
       focused.id && `#${focused.id}` ||
       focused.dataset.cell !== undefined && `[data-cell="${focused.dataset.cell}"]` ||
       focused.dataset.action && `[data-action="${focused.dataset.action}"]`
     );
-    const logOpen = this.querySelector('.round-log')?.open;
+    const logOpen = preservedLog ?? this.querySelector('.round-log')?.open;
     const homeButton = '<button data-action="home" aria-label="Home">‹</button>';
-    if (this.handoff) {
-      const name = view.players[this.viewer]?.name;
+    if (this.handoff && !frame) {
+      const name = view.players[viewer]?.name;
+      this.live.textContent = `Pass to ${name}.`;
       this.screen.innerHTML = `<main class="home handoff">${homeButton}
         <div class="menu"><h1>Pass to ${escape(name)}</h1>
           <p>Hand over the device before continuing.</p>
@@ -131,39 +146,44 @@ class BombastApp extends HTMLElement {
     const watching = this.game.mode === 'solo' && !view.players[0].hp;
     const ended = view.stage === 'ended';
     const stage = ended ? 'Game over' : view.stage === 'planning' ? 'Planning' : 'Resolving';
-    const phase = this.editing && this.developer.previewPhase !== null
+    const phase = editing && this.developer.previewPhase !== null
       ? this.developer.previewPhase : view.choice?.type === 'portal' ? 1 : view.phase;
     const instruction = this.instruction(view);
     const status = this.message || instruction;
+    const statusMessage = view.choice && status !== instruction ? `${status} ${instruction}` : status;
     let label = 'Commit move';
     if (view.choice) label = 'Confirm choice';
     if (watching) label = 'Watch next round';
     if (ended) label = 'Rematch';
+    if (frame) label = 'Resolving round…';
     this.screen.innerHTML = `<main class="game">
-      <header>${homeButton}<strong>BOMBAST!</strong>${this.game.mode === 'solo' && this.developer
-        ? `<button data-action="dev" aria-pressed="${Boolean(this.editing)}">DEV</button>` : '<span></span>'}</header>
+      <header>${homeButton}<strong>BOMBAST!</strong>${!frame && this.game.mode === 'solo' && this.developer
+        ? `<button data-action="dev" aria-pressed="${Boolean(editing)}">DEV</button>` : '<span></span>'}</header>
       <div class="round"><b>Round ${view.round}</b><span>${stage}</span></div>
       <bombast-phase-indicator></bombast-phase-indicator>
       <div class="panels top"></div>
+      ${actionBanner(frame, statusMessage)}
       <div class="board-wrap"><bombast-board></bombast-board><div class="fx" aria-hidden="true"></div></div>
       <div class="panels bottom"></div>
-      <div class="status">${escape(status)}${view.choice && status !== instruction ? ' '+escape(instruction) : ''}</div>
       <div class="actions"><button class="primary" data-action="${ended ? 'rematch' : 'play'}"
-        ${ended || watching || view.legal.includes(this.selected) ? '' : 'disabled'}>${label}</button>
-        <button data-action="save">Save</button></div>
-      ${this.history(logOpen)}${this.editing ? this.developer.markup(this.game) : ''}
+        ${!frame && (ended || watching || view.legal.includes(this.selected)) ? '' : 'disabled'}>${label}</button>
+        <button data-action="save" ${frame ? 'disabled' : ''}>Save</button></div>
+      ${frame ? '' : this.history(logOpen)}${editing ? this.developer.markup(this.game) : ''}
     </main>`;
     this.screen.querySelector('bombast-phase-indicator').draw(phase);
-    this.screen.querySelector('bombast-board').draw(view, this.selected, this.viewer, this.editing);
+    this.screen.querySelector('bombast-board').draw(view, frame ? null : this.selected, viewer, editing, frame);
     for (const id of [0,2,3,1]) {
       const player = view.players[id];
       if (!player) continue;
       const panel = document.createElement('bombast-player-panel');
       panel.style.gridColumn = id === 0 || id === 3 ? '1' : '2';
       this.screen.querySelector(id === 0 || id === 2 ? '.top' : '.bottom').append(panel);
-      panel.draw(player, view.stage === 'planning' && view.ready[id], id === this.viewer && !ended, ended && view.winner === id);
+      panel.draw(player, view.stage === 'planning' && view.ready[id], frame ? frame.actor === id : id === viewer && !ended,
+        ended && view.winner === id);
     }
-    const announcement = view.choice && status !== instruction ? `${status} ${instruction}` : status;
+    const announcement = frame
+      ? frame.spoken ?? [frame.title, frame.detail].filter(Boolean).join('. ')
+      : statusMessage;
     if (this.live.textContent !== announcement) this.live.textContent = announcement;
     this.focusAfter(focusSelector, null);
   }
@@ -176,7 +196,7 @@ class BombastApp extends HTMLElement {
 
   async clicked(event) {
     const cell = event.target.closest('[data-cell]');
-    if (cell && this.game && !this.handoff) {
+    if (cell && this.game && !this.handoff && !this.playback) {
       const candidate = Number(cell.dataset.cell);
       const view = localView(this.game, this.viewer);
       if (this.editing) this.developer.cell = candidate;
@@ -214,7 +234,7 @@ class BombastApp extends HTMLElement {
       }
       return;
     }
-    if (!this.game) return;
+    if (!this.game || this.playback) return;
     if (action === 'ready') {
       this.handoff = false;
       this.message = '';
@@ -237,30 +257,59 @@ class BombastApp extends HTMLElement {
   }
 
   play() {
+    if (this.playback) return;
     try {
       const previousActor = this.viewer;
-      const previousPlayers = this.game.state.players;
-      const previousRound = this.game.state.round;
+      const before = localView(this.game, previousActor);
       const {game, events} = playLocal(this.game, this.selected);
+      const frames = buildPlayback(before, localView(game, null), events);
       this.game = game;
       this.handoff = game.mode === 'pass' && game.state.stage !== 'ended' &&
-        (this.viewer !== previousActor || game.state.round !== previousRound);
+        (this.viewer !== previousActor || game.state.round !== before.round);
       if (this.developer) this.developer.previewPhase = null;
-      const choice = game.state.choice;
-      const loss = events.filter(event => event.type === 'damage' && event.player === 0).reduce((sum, event) => sum + event.amount, 0);
-      this.message = game.state.stage === 'ended' || choice ? '' :
-        game.state.round !== previousRound ? (loss && game.mode === 'solo' ? `Round resolved. You lost ${loss} HP.` : 'Round resolved.') : '';
+      this.message = game.state.stage !== 'ended' && !game.state.choice && game.state.round !== before.round
+        ? 'Round resolved. Select your next move.' : '';
       this.resetSelection();
-      this.render();
       this.persist();
-      if (!this.handoff) animateRound(this.querySelector('.board-wrap'), previousPlayers, game.state.players, events);
-      const missile = events.findLast(event => event.type === 'damage' && event.card === 'missile');
-      if (missile && !this.handoff && !choice) {
-        this.animateMissile(game.state.players[missile.attacker].pos, game.state.players[missile.player].pos);
+      if (frames.length) {
+        this.playback = {
+          frames, index: 0, timer: null, logOpen: Boolean(this.querySelector('.round-log')?.open),
+          moveFocus: document.activeElement?.matches('[data-action="play"]:focus-visible'),
+        };
+        this.presentFrame();
+      } else {
+        this.render();
       }
     } catch (error) {
       this.notice(error.message);
     }
+  }
+
+  stopPlayback() {
+    if (this.playback) clearTimeout(this.playback.timer);
+    this.playback = null;
+  }
+
+  presentFrame() {
+    const playback = this.playback;
+    const frame = playback.frames[playback.index];
+    if (!frame) {
+      this.stopPlayback();
+      this.render(playback.logOpen);
+      if (playback.moveFocus && !this.handoff && document.activeElement === document.body) {
+        this.focusAfter(null, this.game.state.choice ? '.tile.legal' : '[data-action="play"], [data-action="rematch"]');
+      }
+      return;
+    }
+    this.render();
+    playback.timer = setTimeout(() => {
+      if (this.playback !== playback) return;
+      playback.index++;
+      this.presentFrame();
+    }, frame.duration);
+    animateBeat(this.querySelector('.board-wrap'), frame);
+    const missile = frame.results?.find(event => event.card === 'missile' && ['damage', 'block'].includes(event.type));
+    if (missile) this.animateMissile(frame.view.players[missile.attacker].pos, frame.view.players[missile.player].pos);
   }
 
   previewMissile(from, to) {
@@ -269,7 +318,7 @@ class BombastApp extends HTMLElement {
   }
 
   animateMissile(from, to) {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!Element.prototype.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const overlay = this.querySelector('.fx');
     const bounds = overlay.getBoundingClientRect();
     const cells = this.querySelectorAll('.tile');

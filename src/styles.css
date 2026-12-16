@@ -27,3 +27,77 @@ fieldset.dev-grid{min-width:0;border:0;padding:0;margin:0 0 10px}
 
 @media(min-width:700px){.game{max-width:clamp(400px,calc(100dvh - 340px),520px)}}
 .effect-value{position:absolute;color:#fff;background:#182028;border:1px solid #ffffff80;border-radius:10px;padding:2px 5px;font-size:13px;font-weight:800;white-space:nowrap;box-shadow:0 2px 5px #0006}
+
+.status {
+  block-size: 69px;
+  margin-bottom: 6px;
+  overflow: hidden;
+}
+
+.round-cue {
+  gap: 9px;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--cue);
+  border-radius: 6px;
+  background: #232c33;
+  padding: 5px 8px;
+}
+
+.played-card {
+  flex: 0 0 42px;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border: 2px solid var(--cue);
+  border-radius: 5px;
+  background: #f5f4ef;
+}
+
+.played-card img { width: 76%; height: 76%; }
+.cue-copy { min-width: 0; }
+.cue-copy strong { display: block; color: #fff; font-size: 14px; line-height: 1.2; }
+.cue-detail { display: block; margin-top: 3px; line-height: 1.2; }
+.dice-results { display: flex; flex-wrap: wrap; gap: 3px 4px; margin-top: 3px; }
+.die-result { border-radius: 3px; padding: 1px 4px; border-left: 3px solid var(--player); background: #141b21; }
+.die-result b { color: #fff; font-variant-numeric: tabular-nums; }
+.actions .primary:disabled { opacity: .68; }
+
+.tile.revealed-destination { outline: 2px solid #f6b04b; outline-offset: -2px; }
+.tile.playing-cell { outline: 2px solid #f6b04b; outline-offset: -4px; }
+.tile.affected-cell { box-shadow: inset 0 0 0 2px #f6b04b; }
+.move-claims {
+  position: absolute;
+  inset-inline: 2px;
+  bottom: 2px;
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  z-index: 1;
+}
+
+.move-claims i {
+  width: clamp(6px, 1.7vw, 9px);
+  aspect-ratio: 1;
+  border: 1px solid #fff;
+  border-radius: 2px;
+  background: var(--player);
+  box-shadow: 0 0 0 1px #1a2025;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card-reveal .played-card { animation: show-card 380ms ease-out both; }
+  @keyframes show-card {
+    from { transform: perspective(180px) rotateY(-72deg) scale(.9); opacity: .3; }
+    to { transform: perspective(180px) rotateY(0) scale(1); opacity: 1; }
+  }
+}
+
+@media (max-height: 700px) {
+  .status { block-size: 56px; margin-bottom: 4px; }
+  .round-cue { padding-block: 3px; }
+  .played-card { flex-basis: 36px; }
+  .cue-copy strong { font-size: 13px; }
+  .cue-detail { margin-top: 2px; font-size: 11px; }
+  .dice-results { margin-top: 2px; }
+  .die-result { padding-block: 0; font-size: 11px; }
+}

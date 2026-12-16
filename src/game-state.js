@@ -151,5 +151,5 @@ export function clockwiseFrom(players, first) {
 
 export function requestChoice(state, choice, events) {
   state.choice = {id: ++state.nextChoiceId, ...choice};
-  events.push({type: 'choice', ...state.choice});
+  events.push({...state.choice, choiceType: choice.type, type: 'choice'});
 }

@@ -1,0 +1,204 @@
+import {CARDS, PHASES} from './game-state.js';
+import {describeEvent} from './game-log.js';
+
+const cardFollowups = new Set([
+  'consume', 'dice', 'choice', 'damage', 'heal', 'hold', 'block',
+  'eliminate', 'freeze', 'disarm', 'portal-stay', 'control-stay',
+]);
+
+function applyToDisplay(display, event, finalBoard) {
+  const player = display.players[event.player];
+  const target = display.players[event.target];
+  switch (event.type) {
+    case 'card': display.board[event.cell] = null; break;
+    case 'move': player.pos = event.to; break;
+    case 'hold': player.held.push(event.card); break;
+    case 'consume': {
+      const index = player.held.indexOf(event.card);
+      if (index >= 0) player.held.splice(index, 1);
+      break;
+    }
+    case 'damage': player.hp -= event.amount; break;
+    case 'heal': player.hp += event.amount; break;
+    case 'eliminate': player.held = []; break;
+    case 'disarm': target.held = []; break;
+    case 'skip': display.board[player.pos] = null; break;
+    case 'freeze':
+      if (event.effective) display.board[target.pos] = null;
+      break;
+    case 'portal':
+      display.board[event.to] = null;
+      player.pos = event.to;
+      break;
+    case 'control':
+      display.board[event.from] = null;
+      target.pos = event.to;
+      break;
+    case 'refill':
+      for (const cell of event.cells) display.board[cell] = finalBoard[cell];
+      break;
+  }
+}
+
+function resultText(event, players) {
+  const player = players[event.player]?.name;
+  switch (event.type) {
+    case 'damage': return `${player} −${event.amount} HP`;
+    case 'heal': return `${player} +${event.amount} HP`;
+    case 'block': return `${player} blocked with Shield`;
+    case 'eliminate': return `${player} eliminated`;
+    case 'hold': return `${CARDS[event.card].name} ready`;
+    case 'consume': return event.card === 'rage' ? 'Rage used' : '';
+    case 'choice':
+      if (event.choiceType === 'control') return `${players[event.target].name} is under Mind Control`;
+      return `${player} ${player === 'You' ? 'choose' : 'chooses'} a portal exit`;
+    default: return describeEvent(event, players);
+  }
+}
+
+function affectedCells(events, players) {
+  return [...new Set(events.flatMap(event => {
+    if (['damage', 'heal', 'block', 'eliminate', 'hold'].includes(event.type)) return [players[event.player].pos];
+    if (['freeze', 'disarm', 'choice'].includes(event.type) && event.target !== undefined) return [players[event.target].pos];
+    return [];
+  }))];
+}
+
+// Project the resolved events into temporary board views for display.
+export function buildPlayback(before, after, events) {
+  const display = {
+    board: [...before.board],
+    players: structuredClone(before.players),
+    phase: before.phase,
+  };
+  const frames = [];
+  const name = id => display.players[id].name;
+  const actor = (id, second, third) => name(id) + ' ' + (name(id) === 'You' ? second : third);
+  const apply = event => applyToDisplay(display, event, after.board);
+
+  function frame(cue) {
+    frames.push({
+      ...cue,
+      view: {
+        round: before.round, stage: 'playback', ready: [], winner: null, choice: null, legal: [],
+        board: [...display.board], players: structuredClone(display.players),
+        phase: cue.phase === undefined ? display.phase : cue.phase,
+      },
+    });
+  }
+
+  function dice(event, cardCue) {
+    const titles = {
+      collision: 'Contested move', fallback: 'Contested return', 'displacement-order': 'Placement priority',
+      category: `${PHASES[event.phase] ?? 'Card'} priority`, target: 'Roll for target', parity: 'Roll for matching parity',
+    };
+    frame({
+      kind: 'dice', duration: 690,
+      title: cardCue?.title ?? titles[event.reason],
+      detail: cardCue ? titles[event.reason] : '',
+      rolls: event.rolls, card: cardCue?.card, actor: cardCue?.actor,
+      focus: cardCue?.focus ?? (event.cell === undefined ? [] : [event.cell]),
+      phase: cardCue?.phase ?? event.phase,
+      spoken: describeEvent(event, display.players),
+    });
+  }
+
+  for (let index = 0; index < events.length; index++) {
+    const event = events[index];
+    switch (event.type) {
+      case 'phase':
+        display.phase = event.phase;
+        break;
+      case 'reveal':
+        frame({
+          kind: 'reveal', title: 'Moves revealed', duration: 660,
+          claims: event.moves, spoken: describeEvent(event, display.players),
+        });
+        break;
+      case 'dice':
+        dice(event);
+        break;
+      case 'move': {
+        const moves = [event];
+        while (events[index + 1]?.type === 'move') moves.push(events[++index]);
+        moves.forEach(apply);
+        const motion = moves.filter(move => move.from !== move.to);
+        frame({
+          kind: 'move', title: motion.length ? 'Pieces move' : 'Everyone stays',
+          duration: motion.length ? 490 : 340, motion,
+        });
+        break;
+      }
+      case 'displace':
+        frame({
+          kind: 'travel', actor: event.player, title: `${actor(event.player, 'place', 'places')} ${name(event.target)}`,
+          spoken: describeEvent(event, display.players), focus: [event.from], affected: [event.to], duration: 640,
+        });
+        break;
+      case 'consume':
+        apply(event);
+        frame({
+          kind: 'result', title: `${actor(event.player, 'use', 'uses')} ${CARDS[event.card].name}`,
+          card: event.card, actor: event.player, focus: [display.players[event.player].pos], duration: 550,
+        });
+        break;
+      case 'card': {
+        const {card, cell, player} = event;
+        const info = CARDS[card];
+        const cue = {
+          title: card === 'blank' ? `${actor(player, 'land', 'lands')} on Blank` : `${actor(player, 'play', 'plays')} ${info.name}`,
+          card, actor: player, focus: [cell], phase: info.phase < PHASES.length ? info.phase : null,
+        };
+        apply(event);
+        frame({kind: 'card', ...cue, duration: card === 'blank' ? 430 : 620});
+        const results = [];
+        for (let followup = events[index + 1]; followup && cardFollowups.has(followup.type); followup = events[index + 1]) {
+          if (followup.type === 'dice' && !['target', 'parity'].includes(followup.reason)) break;
+          index++;
+          if (followup.type === 'dice') dice(followup, cue);
+          else results.push(followup);
+        }
+        results.forEach(apply);
+        const audience = results.map(result => resultText(result, display.players)).filter(Boolean);
+        if (info.phase === 3 && !results.some(result => ['damage', 'block'].includes(result.type))) {
+          audience.push('No opponents hit');
+        }
+        if (card === 'health' && !results.length) audience.push('Already at full health');
+        if (!audience.length) break;
+        frame({
+          kind: 'result', ...cue, detail: audience.join(' · '), duration: 790, results,
+          affected: affectedCells(results, display.players),
+        });
+        break;
+      }
+      case 'portal':
+      case 'control': {
+        const player = event.type === 'portal' ? event.player : event.target;
+        const card = event.type === 'portal' ? 'portal' : 'control';
+        apply(event);
+        frame({
+          kind: 'travel', card, actor: event.player, phase: CARDS[card].phase,
+          title: card === 'portal' ? `${actor(player, 'take', 'takes')} the portal` : `${actor(event.player, 'move', 'moves')} ${name(player)}`,
+          focus: [event.from], affected: [event.to], duration: 710,
+          motion: [{player, from: event.from, to: event.to}],
+          spoken: describeEvent(event, display.players),
+        });
+        break;
+      }
+      case 'skip':
+        apply(event);
+        frame({
+          kind: 'result', card: event.card, title: `${actor(event.player, 'are', 'is')} frozen`,
+          detail: `${CARDS[event.card].name} is discarded`, focus: [display.players[event.player].pos], duration: 720,
+        });
+        break;
+      case 'refill':
+        apply(event);
+        if (event.cells.length) {
+          frame({kind: 'refill', title: 'Board refilled', phase: null, affected: event.cells, duration: 460});
+        }
+        break;
+    }
+  }
+  return frames;
+}

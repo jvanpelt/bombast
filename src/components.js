@@ -7,24 +7,48 @@ export const escape = value => String(value).replace(/[&<>"']/g, char => entitie
 const phaseColors = ['health','portal','shield','bomb','mine'].map(id => CARDS[id].color);
 
 class BombastBoard extends HTMLElement {
-  draw(view, selected, viewer, developer) {
+  draw(view, selected, viewer, developer, frame) {
     const planner = view.stage === 'planning' ? view.players[viewer] : null;
     this.innerHTML = view.board.map((id, cell) => {
       const player = view.players.find(player => player.hp && player.pos === cell);
       const card = CARDS[id];
       const legal = view.legal.includes(cell);
       const extended = legal && planner && distance(planner.pos, cell) > 1;
+      const claims = frame?.claims?.filter(move => move.to === cell) ?? [];
+      const claimNames = claims.map(move => view.players[move.player].name);
       const classes = ['tile', !card && 'empty', legal && 'legal', extended && 'extended',
+        claims.length && 'revealed-destination', frame?.focus?.includes(cell) && 'playing-cell',
+        frame?.affected?.includes(cell) && 'affected-cell',
         selected === cell && 'selected', view.choice?.from === cell && 'choice-origin'].filter(Boolean).join(' ');
       return `<button class="${classes}" data-cell="${cell}" aria-pressed="${selected === cell}"
         style="--card:${card?.color ?? '#7a7f86'}"
-        aria-label="${coordinates(cell)}, ${card?.name ?? 'Empty'}${player ? ', '+escape(player.name) : ''}${extended ? ', uses Long Jump' : ''}"
+        aria-label="${coordinates(cell)}, ${card?.name ?? 'Empty'}${player ? ', '+escape(player.name) : ''}${extended ? ', uses Long Jump' : ''}${claimNames.length ? ', chosen by '+escape(claimNames.join(', ')) : ''}"
         ${legal || developer ? '' : 'disabled'}>
         ${card && id !== 'blank' ? `<span class="symbol ${player ? 'occupied' : ''}">${icon(id)}</span>` : ''}
         ${player ? '<span class="piece" aria-hidden="true" style="--player:'+player.color+'"><i></i><b></b><em></em></span>' : ''}
+        ${claims.length ? `<span class="move-claims" aria-hidden="true">${claims.map(move =>
+          '<i style="--player:'+view.players[move.player].color+'"></i>').join('')}</span>` : ''}
       </button>`;
     }).join('');
   }
+}
+
+export function actionBanner(frame, status) {
+  if (!frame) return `<div class="status">${escape(status)}</div>`;
+  const card = CARDS[frame.card];
+  const rolls = frame.rolls?.map(({player, value}) => {
+    const roller = frame.view.players[player];
+    return `<span class="die-result" style="--player:${roller.color}">${escape(roller.name)} <b>${value}</b></span>`;
+  }).join('') ?? '';
+  return `<div class="status round-cue ${frame.kind === 'card' ? 'card-reveal' : ''}" data-beat="${frame.kind}"
+    style="--cue:${card?.color ?? '#f6b04b'}">
+    ${card ? `<span class="played-card" aria-hidden="true">${icon(frame.card)}</span>` : ''}
+    <div class="cue-copy">
+      <strong>${escape(frame.title)}</strong>
+      ${frame.detail ? `<span class="cue-detail">${escape(frame.detail)}</span>` : ''}
+      ${rolls ? `<span class="dice-results">${rolls}</span>` : ''}
+    </div>
+  </div>`;
 }
 
 class PlayerPanel extends HTMLElement {
