@@ -1,0 +1,46 @@
+# Experience and visual design
+
+## Intent
+Fast, graphic, faithful to the physical game. The physical artwork is the visual reference for the digital game. The game should feel like a designer board game brought to life with arcade energy, not realistic violence. Minimal permanent interface; board-centric feedback.
+
+## Board and artwork
+- Portrait-first iPhone 17 target, responsive desktop/tablet. Standard 7×7 square cards with narrow gutters (~4 CSS px/points as a first design experiment; actual device sizing to verify). Earlier estimate ~50 pt per tile on phone with margins; don't assume exact screen dimensions. Prioritize practical tap targets and readability, avoid horizontal scrolling; support keyboard/focus and accessible names. Keep square aspect and enough space for phases and panels. Larger screens may use extra area rather than stretching excessively.
+- The physical cards are 2-inch squares with rotated symbols in opposite corners. Digital tiles use one centered, upright symbol. The 16 assets in `src/assets/cards/` come from one corner of each card in `bombast-origianal-cards.svg`. Health is an upright plus. The blank tile uses its border without a symbol. Keep the local source unmodified.
+- Card border colors come from the Illustrator export. Health is dark red, Portal green, Strategy blue, Weapons orange, Mines red, and Blank neutral gray. Player colors remain provisional. Use shape and labels alongside color.
+- Dimensional cube pieces contrast with flat iconography. On occupied card, shrink/displace card icon to corner so both remain visible. Separate board tiles from piece overlays where animation benefits; no layout jump. Allow tapping cube or destination as sensible; select legal radius, current choice, and commit. Staying is legal. Long Jump extended ring visually distinct and explains consumption.
+- Four player panels: two above, two below in phone layout; adapt for 2/3 players and desktop. Name/color, 10 health cube segments, held strategy icons (duplicates visible), waiting/committed status; elimination state. Don't require scrolling away from board during round if feasible.
+
+## Screen flow
+Home: Bombast! brand, Single Player, Play with Friends, Pass & Play. Later My Games (active/saved), Invitations (incoming/outgoing), How to Play, Settings. Earlier taglines were placeholder copy; original rulebook says “Strategize, attack, and survive!”
+- Single player: select 2–4 total players, eventually difficulty and personalities. Initial one human vs 3 bots, untimed, no login.
+- Friends: live 2–4 or async 2 only. Select count/mode, planning timer if applicable, invite by shareable link initially (messaging/email), later in-app friends/invite list. Host sees readiness; no public room browser. Private session exists server-side but isn't a lobby UI. Accept/decline invitation and resume saved game. Eventual Quick Match could automatically assemble random players; deferred.
+- Pass & Play: shared device hands off privately, commits revealed only when all have chosen. Need privacy handoff UI and no accidental disclosure. Distinct mode, not sequential revealed moves.
+- Results: winner, eliminated players and replay/rematch/home as later design. Async saved games retain pending phase and choices and can notify player when required.
+
+## Planning and phase indicator
+- Player sees available moves; tap destination to preview, commit explicitly. Others see ready/waiting only, never pending coordinates. No reveal until all eligible commits. Live timer likely 15–30 seconds rather than tabletop five, configurable or untimed was suggested; exact timeout behavior open. Countdown can share indicator space. Don't implement a silent timeout reveal without fallback rule.
+- Resolve phases visibly: Health → Portal → Strategy → Weapons → Mine (actual category labels/colors). Highlight active phase and communicate action; skip categories with no events. Automate rolls and card play; never require acknowledgement unless an actual choice is needed. Preserve sequential portal choice after priority; show available exits. Mind Control and displaced stayer use legal target selection. Dice results and targeted opponent visible after roll.
+- Announce outcomes clearly and update health, inventory and elimination in sync with animations. Provide readable round log/replay later; ensure users can inspect information after animation.
+
+## Animations
+CSS, SVG and native Web Animations API (WAAPI) preferred. Canvas particles or GSAP optional only if justified. Layering: base cards, player cubes, non-intercepting effects overlay, feedback (dice, damage, announcements). Geometry based on responsive tile centers. Engine events are authority; UI consumes event queue, animations cannot change HP/dice/order. Allow reduced motion, fast/normal/skip and replay as later features. Design effects for small screens and avoid blocking long sequences; timing examples provisional.
+
+| Event | Visual direction |
+|---|---|
+| Move/reveal | All committed pieces move together, slide or hop to resolved positions; collision dice/feedback makes result clear. |
+| Missile | Target reticle (~200ms), stylized projectile arcs/trail (~400ms), impact burst/shake (~250ms), floating −1/−2 and HP segment update (~350ms); ~1.2s total illustrative. Shield changes hit effect. |
+| Laser | Bright row/column beams, affected opponents visible. |
+| Grenade/Bomb | Expanding square/radius shockwave, highlight radius 1/2 affected cells. |
+| Nuke | Board-wide stylized wave, avoid intense strobing. |
+| Cluster Bomb | Dice parity shown, simultaneous small bursts at matched opponents. |
+| Pilfer | Health cube travels from target to attacker (only successful transfer). |
+| Mine | Local blast on landing player's tile. |
+| Shield | Protective field absorbs one hit and shatters, held icon disappears. |
+| Freeze | Translucent ice around cube; clear skipped card feedback. |
+| Mind Control | Pulse around target, controlled cube slides to selected tile. |
+| Portal | Shrink/vortex and reappear at selected portal, entry/exit consumed. |
+| Health | Upright cross and +1, restore segment (cap respected). |
+| Rage / Jump / Disarm | Clear held-card acquisition, usage or removal feedback; visual style to iterate. |
+| Elimination | Distinct cube exit and panel status, skip unplayed action. |
+
+Audio: brief distinctive card sounds, later mute/volume controls and reduced motion. No asset licensing assumptions. Developer panel should trigger effects in isolation. Avoid changing gameplay state during purely visual previews.

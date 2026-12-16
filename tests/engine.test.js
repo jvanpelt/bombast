@@ -1,0 +1,306 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {CARDS, applyAction, legalMoves, newGame, publicView} from '../src/engine.js';
+import {botDecision} from '../src/bots.js';
+import {decodeSave} from '../src/save-format.js';
+import {playLocal, startLocal} from '../src/local-game.js';
+
+function scenario(positions, cards = {}, dice = []) {
+  const state = newGame({count: positions.length, seed: 3});
+  state.board.fill(null);
+  positions.forEach((cell, id) => { state.players[id].pos = cell; });
+  for (const [cell, card] of Object.entries(cards)) state.board[cell] = card;
+  state.dice = dice;
+  return state;
+}
+
+function commit(state, player, cell) {
+  return applyAction(state, {type: 'commit', round: state.round, player, cell});
+}
+
+function round(state, moves = state.players.map(player => player.pos)) {
+  const events = [];
+  for (const player of state.players) {
+    if (!player.hp) continue;
+    const result = commit(state, player.id, moves[player.id]);
+    state = result.state;
+    events.push(...result.events);
+  }
+  return {state, events};
+}
+
+function choose(state, cell, player = state.choice.player) {
+  return applyAction(state, {type: 'choose', round: state.round, choice: state.choice.id, player, cell});
+}
+
+function cardTotals(state) {
+  const cards = [...state.board.filter(Boolean), ...state.deck, ...state.discard, ...state.players.flatMap(p => p.held)];
+  return Object.fromEntries(Object.keys(CARDS).map(id => [id, cards.filter(card => card === id).length]));
+}
+
+test('seeded setup reproducible; both starting corners are removed and catalog conserves 185 cards', () => {
+  const state = newGame({count: 4, seed: 123});
+  assert.deepEqual(state, newGame({count: 4, seed: 123}));
+  assert.equal(state.board.length, 49);
+  assert.deepEqual(state.players.map(player => player.pos), [0, 48, 6, 42]);
+  assert.ok(state.players.every(player => player.hp === 10 && state.board[player.pos] === null));
+  assert.equal(Object.values(CARDS).reduce((total, card) => total + card.count, 0), 185);
+  assert.deepEqual(cardTotals(state), Object.fromEntries(Object.entries(CARDS).map(([id, card]) => [id, card.count])));
+});
+
+test('commits are immutable and concealed, including from bots, until all living players commit', () => {
+  const start = newGame({count: 2, seed: 10});
+  assert.throws(() => commit(start, 0, 48), /cannot be committed/);
+  const first = commit(start, 0, 8);
+  assert.deepEqual(first.events, [{type: 'commit', player: 0}]);
+  assert.deepEqual(start.commits, [null, null]);
+  const view = publicView(first.state, 1);
+  assert.deepEqual(view.ready, [true, false]);
+  for (const field of ['seed','dice','deck','discard','commits']) assert.ok(!(field in view));
+  assert.equal(view.players[0].pos, 0);
+  assert.throws(() => commit(first.state, 0, 1), /cannot be committed/);
+  const final = commit(first.state, 1, 48);
+  const reveal = final.events.find(event => event.type === 'reveal');
+  assert.deepEqual(reveal.moves.map(move => move.to), [8, 48]);
+  assert.throws(() => applyAction(final.state, {type:'commit', player:0, round:1, cell:8}), /different round/);
+});
+
+test('only tied contenders reroll and Long Jump is spent even when the move loses', () => {
+  const state = scenario([0, 2, 8], {}, [6, 5, 6, 1, 4]);
+  state.players[0].held = ['jump', 'jump'];
+  assert.equal(legalMoves(state.players[0]).length, 9);
+  const result = round(state, [16, 9, 16]);
+  const [first, second] = result.events.filter(event => event.reason === 'collision');
+  assert.deepEqual(first.rolls.map(roll => roll.player), [0, 2]);
+  assert.equal(second, undefined);
+  assert.deepEqual(result.state.players[0].held, ['jump']);
+  assert.equal(result.state.players[0].pos, 16);
+
+  const tied = scenario([0, 2, 8], {}, [6, 2, 6, 1, 4]);
+  tied.players[0].held = ['jump'];
+  const resolved = round(tied, [1, 1, 1]);
+  const rolls = resolved.events.filter(event => event.reason === 'collision');
+  assert.deepEqual(rolls[1].rolls.map(roll => roll.player), [0, 2]);
+  assert.deepEqual(resolved.state.players.map(p => p.pos), [0, 2, 1]);
+  assert.deepEqual(resolved.state.players[0].held, ['jump']);
+
+  const jump = scenario([0, 8], {}, [1, 6]);
+  jump.players[0].held = ['jump'];
+  const lost = round(jump, [16, 16]);
+  assert.equal(lost.state.players[0].pos, 0);
+  assert.deepEqual(lost.state.players[0].held, []);
+});
+
+test('a displaced stayer plays the winning player’s chosen adjacent card', () => {
+  const state = scenario([0, 1], {0: 'mine'}, [6, 1]);
+  const {state: paused} = round(state, [1, 1]);
+  assert.deepEqual(paused.choice, {id:1, type:'displace', player:0, target:1, from:1, options:[0,2,7,8,9]});
+  assert.deepEqual(publicView(paused, 1).legal, []);
+  assert.throws(() => choose(paused, 0, 1), /no longer available/);
+  assert.throws(() => choose(paused, 48), /no longer available/);
+  const result = choose(paused, 0);
+  assert.equal(result.state.players[1].pos, 0);
+  assert.equal(result.state.players[1].hp, 9);
+});
+
+test('a contested return rolls again and the winner can relocate the returning loser', () => {
+  const state = scenario([0, 2, 7], {}, [1, 6, 1, 6]);
+  const {state: paused, events} = round(state, [1, 1, 0]);
+  assert.ok(events.some(event => event.reason === 'fallback'));
+  assert.equal(paused.choice.player, 2);
+  assert.equal(paused.choice.target, 0);
+  assert.deepEqual(paused.choice.options, [7, 8]);
+  const restored = decodeSave(JSON.parse(JSON.stringify({...startLocal({count:3}), state:paused})));
+  const result = choose(restored.state, 8);
+  assert.deepEqual(result.state.players.map(player => player.pos), [8, 1, 0]);
+});
+
+test('portals reserve occupied entries and choose exits sequentially after category priority', () => {
+  for (const exits of [[], [20], [20, 21]]) {
+    const cards = Object.fromEntries([0, 6, ...exits].map(cell => [cell, 'portal']));
+    let {state} = round(scenario([0, 6], cards, [1, 6]));
+    if (exits.length) {
+      assert.equal(state.choice.player, 1);
+      assert.deepEqual(state.choice.options, exits);
+      state = choose(state, 20).state;
+    }
+    if (exits.length === 2) {
+      assert.equal(state.choice.player, 0);
+      assert.deepEqual(state.choice.options, [21]);
+      state = choose(state, 21).state;
+    }
+    assert.deepEqual(state.players.map(p => p.pos), [exits.length === 2 ? 21 : 0, exits.length ? 20 : 6]);
+    assert.equal(state.round, 2);
+  }
+});
+
+test('original round one: Health, Portal, Mind Control, Cluster Bomb, then Mine', () => {
+  const fixture = scenario([0, 6, 42, 48], {0:'portal', 6:'control', 42:'health', 48:'cluster', 35:'mine', 21:'portal'},
+    [3, 1, 2, 3, 2, 5, 1]);
+  fixture.players[2].hp = 9;
+  let {state, events} = round(fixture);
+  assert.equal(state.players[2].hp, 10);
+  assert.equal(state.choice.player, 0);
+  const portal = choose(state, 21);
+  state = portal.state;
+  assert.equal(state.choice.player, 1);
+  assert.equal(state.choice.target, 2);
+  const control = choose(state, 35);
+  assert.deepEqual(control.state.players.map(player => player.hp), [10, 9, 8, 10]);
+  events = [...events, ...portal.events, ...control.events];
+  assert.deepEqual(events.filter(event => event.type === 'card').map(event => event.card), [
+    'health','portal','control','cluster','mine',
+  ]);
+});
+
+test('a player mind-controlled onto a portal chooses their own exit', () => {
+  const {state} = round(scenario([0, 6], {0:'control', 5:'portal', 20:'portal'}, [3]));
+  const next = choose(state, 5);
+  assert.equal(next.state.choice.type, 'portal');
+  assert.equal(next.state.choice.player, 1);
+  assert.deepEqual(next.state.choice.options, [20]);
+  assert.equal(choose(next.state, 20).state.players[1].pos, 20);
+});
+
+test('Mind Control joins the clockwise Strategy rotation, including a player who already acted', () => {
+  const fixture = scenario([0, 6, 42, 48], {0:'shield', 6:'rage', 42:'control', 5:'disarm', 48:'jump'},
+    [6, 4, 5, 3, 3, 1, 5]);
+  const first = round(fixture);
+  assert.equal(first.state.choice.target, 1);
+  const second = choose(first.state, 5);
+  assert.deepEqual([...first.events, ...second.events].filter(event => event.type === 'card').map(event => event.player),
+    [0, 2, 1, 3]);
+  assert.deepEqual(second.state.players.map(player => player.held), [[], [], [], ['jump']]);
+
+  const replay = scenario([0, 6, 42], {0:'shield', 1:'disarm', 42:'control', 6:'rage'}, [6, 4, 3, 1, 3]);
+  const before = round(replay);
+  assert.equal(before.state.choice.target, 0);
+  const after = choose(before.state, 1);
+  assert.deepEqual([...before.events, ...after.events].filter(event => event.type === 'card').map(event => event.player),
+    [0, 2, 1, 0]);
+});
+
+test('original round two: Freeze removes Nuke, Shield is gained before Pilfer', () => {
+  const fixture = scenario([0, 6, 42, 48], {0:'freeze', 6:'shield', 42:'nuke', 48:'pilfer'},
+    [6, 1, 3, 1, 2, 3, 4, 1]);
+  fixture.players[3].hp = 9;
+  const result = round(fixture);
+  assert.equal(result.state.players[2].hp, 9);
+  assert.equal(result.state.players[3].hp, 10);
+  assert.deepEqual(result.state.players[1].held, ['shield']);
+  assert.ok(result.state.discard.includes('nuke'));
+  assert.ok(!result.events.some(event => event.type === 'card' && event.card === 'nuke'));
+});
+
+test('Pilfer consumes Shield, damages at the attacker health cap, and can take the last HP', () => {
+  for (const shielded of [true, false]) {
+    const fixture = scenario([0, 48], {0:'pilfer'}, [3]);
+    fixture.players[0].held = ['rage', 'rage'];
+    fixture.players[1].hp = 1;
+    if (shielded) fixture.players[1].held = ['shield'];
+    const result = round(fixture);
+    assert.equal(result.state.players[0].hp, 10);
+    assert.deepEqual(result.state.players[0].held, ['rage']);
+    assert.equal(result.state.players[1].hp, shielded ? 1 : 0);
+    assert.deepEqual(result.state.players[1].held, []);
+    assert.equal(result.state.winner, shielded ? null : 0);
+  }
+});
+
+test('elimination cancels pending activations and the final survivor wins before any leftover Mine', () => {
+  const fixture = scenario([0, 48, 42], {0:'nuke', 48:'mine', 42:'laser'}, [6, 1]);
+  fixture.players[0].hp = 1;
+  fixture.players[2].hp = 1;
+  fixture.players[0].held = ['shield'];
+  const result = round(fixture);
+  assert.equal(result.state.players[2].hp, 0);
+  assert.ok(!result.events.some(event => event.type === 'card' && event.card === 'laser'));
+
+  const final = scenario([0, 48], {0:'mine', 48:'mine'}, [6, 1]);
+  final.players.forEach(player => { player.hp = 1; });
+  const last = round(final);
+  assert.equal(last.state.winner, 1);
+  assert.equal(last.state.players[1].hp, 1);
+  assert.equal(last.state.board[48], 'mine');
+  assert.ok(!last.events.some(event => event.type === 'refill'));
+});
+
+test('range includes diagonal Grenade and Bomb, Laser excludes diagonals, Rage spends on a miss', () => {
+  for (const [card, positions, hp] of [
+    ['grenade', [8,16,24], [10,8,10]], ['bomb', [8,16,24], [10,8,8]],
+    ['laser', [8,16,15], [10,10,8]], ['grenade', [8,48,42], [10,10,10]],
+  ]) {
+    const fixture = scenario(positions, {8:card});
+    fixture.players[0].held = ['rage','rage'];
+    const result = round(fixture);
+    assert.deepEqual(result.state.players.map(p => p.hp), hp);
+    assert.deepEqual(result.state.players[0].held, ['rage']);
+  }
+});
+
+test('local saves preserve hidden moves and bot randomness is independent of the authoritative stream', () => {
+  let game = startLocal({count:2, mode:'pass', seed:42});
+  game = playLocal(game, 8).game;
+  const snapshot = decodeSave(JSON.parse(JSON.stringify(game)));
+  assert.deepEqual(game, snapshot);
+  assert.equal(snapshot.log.length, 0);
+  const view = publicView(snapshot.state, 1);
+  const seed = snapshot.state.seed;
+  botDecision(view, 1, {seed:10});
+  assert.equal(snapshot.state.seed, seed);
+  assert.deepEqual(playLocal(snapshot, 48), playLocal(game, 48));
+});
+
+test('multiple seeded games finish headlessly, with valid cells and full card conservation', () => {
+  for (const count of [2, 3, 4]) {
+    for (const seed of [4, 72, 140]) {
+      let state = newGame({count, seed});
+      const rng = {seed:seed + 1001};
+      const expected = cardTotals(state);
+      let actions = 0;
+      while (state.stage !== 'ended' && actions++ < 1800) {
+        const actor = state.choice?.player ?? state.players.find(p => p.hp && state.commits[p.id] === null)?.id;
+        const view = publicView(state, actor);
+        const cell = botDecision(view, actor, rng);
+        state = (state.choice ? choose(state, cell) : commit(state, actor, cell)).state;
+        assert.deepEqual(cardTotals(state), expected);
+        const living = state.players.filter(p => p.hp > 0);
+        assert.equal(new Set(living.map(p => p.pos)).size, living.length);
+        assert.ok(state.players.every(p => p.hp >= 0 && p.hp <= 10));
+      }
+      assert.equal(state.stage, 'ended', `count ${count}, seed ${seed}`);
+    }
+  }
+});
+
+test('players can trade cells on a simultaneous move without a collision', () => {
+  const {state, events} = round(scenario([0, 1]), [1, 0]);
+  assert.deepEqual(state.players.map(player => player.pos), [1, 0]);
+  assert.ok(!events.some(event => event.reason === 'collision'));
+});
+
+test('a Rage-powered Pilfer deals two damage when the attacker can gain only one', () => {
+  const fixture = scenario([0, 48], {0:'pilfer'}, [3]);
+  fixture.players[0].hp = 9;
+  fixture.players[0].held = ['rage'];
+  const {state} = round(fixture);
+  assert.deepEqual(state.players.map(player => player.hp), [10, 8]);
+});
+
+test('version 1 movement saves migrate, while malformed commitments and choices are rejected', () => {
+  const older = newGame({count:2, seed:23});
+  const legacy = {
+    version:1, round:older.round, seed:older.seed, players:older.players,
+    board:older.board, deck:older.deck, discard:older.discard, diceOverride:4,
+  };
+  const game = decodeSave(legacy);
+  assert.deepEqual(game.state.players, legacy.players);
+  assert.deepEqual(game.state.board, legacy.board);
+  assert.deepEqual(game.state.dice, [4]);
+  game.state.commits[0] = 48;
+  assert.throws(() => decodeSave(game), /Unexpected planning commitments/);
+  const {state} = round(scenario([0, 48], {0:'portal', 22:'portal'}));
+  const invalid = {...startLocal({count:2}), state};
+  invalid.state.choice.options = [48];
+  assert.throws(() => decodeSave(invalid), /Unexpected card destination/);
+});

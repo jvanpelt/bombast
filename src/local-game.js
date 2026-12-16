@@ -1,0 +1,71 @@
+import {applyAction, newGame, publicView} from './engine.js';
+import {living} from './game-state.js';
+import {botDecision} from './bots.js';
+import {describeEvent} from './game-log.js';
+
+export const SAVE_VERSION = 1;
+const LOG_LIMIT = 120;
+
+export function startLocal({count, mode = 'solo', seed = Date.now() >>> 0}) {
+  const state = newGame({count, seed});
+  if (mode === 'pass') {
+    for (const player of state.players) player.name = `Player ${player.id + 1}`;
+  }
+  return {saveVersion: SAVE_VERSION, mode, state, botSeed: (seed ^ 0x9e3779b9) >>> 0, log: []};
+}
+
+export function nextActor(game) {
+  const state = game.state;
+  if (state.choice) return state.choice.player;
+  if (state.stage === 'planning') {
+    return living(state).find(player => state.commits[player.id] === null)?.id ?? null;
+  }
+  return null;
+}
+
+function record(game, events, round) {
+  const moves = events.flatMap(event => {
+    const text = describeEvent(event, game.state.players);
+    return text ? [{round, text}] : [];
+  });
+  game.log = [...game.log, ...moves].slice(-LOG_LIMIT);
+}
+
+function submit(game, player, cell, events) {
+  const state = game.state;
+  const action = state.choice
+    ? {type: 'choose', player, round: state.round, choice: state.choice.id, cell}
+    : {type: 'commit', player, round: state.round, cell};
+  const result = applyAction(state, action);
+  game.state = result.state;
+  events.push(...result.events);
+}
+
+export function playLocal(input, cell) {
+  const game = {...input};
+  const round = game.state.round;
+  const events = [];
+  const player = nextActor(game);
+  if (Number.isInteger(cell) && player !== null && (game.mode === 'pass' || player === 0)) {
+    submit(game, player, cell, events);
+  } else if (game.mode !== 'solo' || game.state.players[0].hp > 0 || player === null) {
+    throw Error('There is no local action to play');
+  }
+
+  if (game.mode === 'solo') {
+    const rng = {seed: game.botSeed};
+    let actor = nextActor(game);
+    while (game.state.round === round && actor !== null && actor !== 0) {
+      const view = publicView(game.state, actor);
+      submit(game, actor, botDecision(view, actor, rng), events);
+      actor = nextActor(game);
+    }
+    game.botSeed = rng.seed;
+  }
+  record(game, events, round);
+  return {game, events};
+}
+
+export function localView(game, viewer) {
+  return publicView(game.state, viewer);
+}

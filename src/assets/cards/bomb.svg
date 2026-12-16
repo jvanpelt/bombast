@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="217.8125 -650.4125 62 62">
+  <g transform="rotate(-135 253.125 -618.0375)">
+    <g>
+      <circle cx="251" cy="-629.6" r="17.6" fill="#e58525" />
+      <rect x="254.8" y="-614" width="7.8" height="5.8" transform="translate(264.4 -1274.6) rotate(157.6)" fill="#e58525" />
+      <path d="M258-610s2.9,1.9,3.3,3.3-2.3,2.6-1.9,4.1,2.7,3,2.7,3" stroke-miterlimit="10" fill="none" stroke="#e58525" stroke-width="2" />
+      <polyline points="263.7 -602.4 265 -600.8 268.8 -602.3 267.3 -598.5 270.5 -595.9 266.4 -595.3 265.8 -591.2 263.2 -594.4 259.4 -593 260.9 -596.8 258.4 -598.8" stroke-miterlimit="10" fill="none" stroke="#e58525" stroke-width="2" />
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,16 @@
+{
+  "name": "bombast",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test",
+    "build:playtest": "vite build --mode playtest"
+  },
+  "devDependencies": {
+    "vite": "^7.2.2"
+  }
+}
