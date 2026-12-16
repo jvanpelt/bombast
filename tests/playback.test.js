@@ -17,8 +17,8 @@ function commit(state, player, cell = state.players[player].pos) {
   return applyAction(state, {type:'commit', player, cell, round:state.round});
 }
 
-function framesFor(before, result) {
-  return buildPlayback(publicView(before), publicView(result.state), result.events);
+function framesFor(before, result, visualRandom = () => 0) {
+  return buildPlayback(publicView(before), publicView(result.state), result.events, 1, visualRandom);
 }
 
 test('the first commit stays private and committed destinations reveal together before pieces move', () => {
@@ -78,7 +78,7 @@ test('a phase lights up before its priority dice and before its first card is pl
   assert.ok(strategy.duration > 0 && strategy.duration < settled.duration);
   assert.equal(priority.title, 'Strategy priority');
   assert.equal(priority.view.phase, 2);
-  assert.deepEqual(priority.dice, [{player:2,value:null}, {player:1,value:null}]);
+  assert.deepEqual(priority.dice.map(({player, value}) => [player, value]), [[2,null], [1,null]]);
   assert.deepEqual(settled.dice.map(({player, value, marked}) => [player, value, marked]), [[2,2,false], [1,6,true]]);
   assert.deepEqual(frames.filter(frame => frame.kind === 'card').map(frame => frame.card), ['health','shield','jump']);
 });
@@ -87,26 +87,31 @@ test('rerolls only tied cubes while the other dice hold their results', () => {
   const state = setup({1:'blank'}, [0, 2, 8], [5, 5, 2, 4, 6]);
   const first = commit(state, 0, 1);
   const second = commit(first.state, 1, 1);
-  const frames = framesFor(second.state, commit(second.state, 2, 1));
+  const randomValues = [.2, .8, .3, .9, .1];
+  const frames = framesFor(second.state, commit(second.state, 2, 1), () => randomValues.shift());
   const [settled, final] = frames.filter(frame => frame.kind === 'dice-result');
   const reroll = frames[frames.indexOf(final) - 1];
   assert.deepEqual(settled.dice.filter(die => die.tied).map(die => die.player), [0, 1]);
-  assert.deepEqual(reroll.dice, [{player:2,value:2,held:true}, {player:0,value:null}, {player:1,value:null}]);
+  assert.deepEqual(reroll.dice, [{player:2,value:2,held:true}, {player:0,value:null,delay:400}, {player:1,value:null,delay:0}]);
   assert.deepEqual(final.dice[0], {player:2,value:2,held:true});
   assert.deepEqual(final.dice.filter(die => die.marked).map(die => [die.player, die.value]), [[1,6]]);
 });
 
-test('Cluster Bomb keeps its action cue through the roll and highlights the matching targets', () => {
+test('Cluster Bomb staggers its dice, reveals them together, and highlights the matching targets', () => {
   const state = setup({0:'cluster'}, [0, 6, 42, 48], [3, 4, 1, 5]);
   const first = commit(state, 0);
   const second = commit(first.state, 1);
   const third = commit(second.state, 2);
-  const frames = framesFor(third.state, commit(third.state, 3));
+  const randomValues = [.6, .1, .95, .2];
+  const frames = framesFor(third.state, commit(third.state, 3), () => randomValues.shift());
   const attack = frames.filter(frame => frame.card === 'cluster');
   const roll = attack.find(frame => frame.kind === 'dice');
   const settled = attack.find(frame => frame.kind === 'dice-result');
   assert.ok(attack.every(frame => frame.statement === 'Attacks with Cluster Bomb!' && frame.actor === 0));
   assert.deepEqual(roll.dice.map(die => die.value), [null, null, null, null]);
+  assert.deepEqual(roll.dice.map(die => die.delay), [250, 0, 425, 50]);
+  assert.equal(roll.duration, 1125);
+  assert.equal(attack[attack.indexOf(roll) + 1], settled);
   assert.deepEqual(settled.dice.filter(die => die.reference).map(die => [die.player, die.value]), [[0,3]]);
   assert.deepEqual(settled.dice.filter(die => die.marked).map(die => [die.player, die.value]), [[2,1], [3,5]]);
   assert.deepEqual(settled.view.players.map(player => player.hp), [10, 10, 10, 10]);
@@ -119,10 +124,16 @@ test('game speed scales every playback beat while preserving the events and boar
   const second = commit(first.state, 1);
   const last = commit(second.state, 2);
   const args = [publicView(second.state), publicView(last.state), last.events];
-  const fastFrames = buildPlayback(...args);
+  const atSpeed = timeScale => {
+    const randomValues = [.6, .1, .95];
+    return buildPlayback(...args, timeScale, () => randomValues.shift());
+  };
+  const fastFrames = atSpeed(1);
   for (const timeScale of Object.values(GAME_SPEEDS)) {
-    const frames = buildPlayback(...args, timeScale);
-    assert.deepEqual(frames, fastFrames.map(frame => ({...frame, duration:frame.duration * timeScale})));
+    assert.deepEqual(atSpeed(timeScale), fastFrames.map(frame => ({
+      ...frame, duration: frame.duration * timeScale,
+      ...(frame.kind === 'dice' && {dice: frame.dice.map(die => ({...die, delay: die.delay * timeScale}))}),
+    })));
   }
 });
 

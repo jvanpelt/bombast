@@ -172,6 +172,8 @@ bombast-player-panel.acting-player {
 .board-die.is-marked { outline: 2px solid #ffc461; outline-offset: 1px; }
 .board-die.is-tied { outline-style: dashed; }
 .board-die.is-reference { outline: 2px solid #fff; outline-offset: -3px; }
+.rolling-piece { position: absolute; inset: 0; pointer-events: none; }
+.rolling-piece > .piece { visibility: hidden; }
 .board-die.is-rolling .board-die-face { opacity: 0; }
 .die-pending { font-size: clamp(12px, 4vw, 19px); line-height: 1; text-shadow: 0 1px 1px #151b21; }
 
@@ -200,10 +202,15 @@ bombast-player-panel.acting-player {
 @media (prefers-reduced-motion: no-preference) {
   .card-reveal .played-card { animation: show-card calc(530ms * var(--time-scale)) ease-out both; }
   .turn-focus.lift-reveal { animation: lift-turn calc(420ms * var(--time-scale)) ease-out both; }
-  .board-die.is-rolling { animation: tumble-die calc(var(--roll-duration) / 2) ease-in-out 2 both; }
+  .rolling-piece > .piece { animation: hide-rolling-cube 0ms var(--roll-delay) both; }
+  .board-die.is-rolling {
+    visibility: hidden;
+    animation: tumble-die calc(var(--roll-duration) / 2) ease-in-out var(--roll-delay) 2 forwards;
+  }
   .is-rolling .board-die-face {
     --roll-step: calc(var(--roll-duration) / var(--face-count));
-    animation: show-die-face var(--roll-step) step-end calc(var(--face-step) * var(--roll-step)) forwards;
+    animation: show-die-face var(--roll-step) step-end
+      calc(var(--roll-delay) + var(--face-step) * var(--roll-step)) forwards;
   }
   .is-rolling .board-die-face:last-of-type { --face-end: 1; }
   .die-pending { display: none; }
@@ -215,8 +222,9 @@ bombast-player-panel.acting-player {
     from { transform: perspective(180px) rotateY(-72deg) scale(.9); opacity: .3; }
     to { transform: perspective(180px) rotateY(0) scale(1); opacity: 1; }
   }
+  @keyframes hide-rolling-cube { from { visibility: visible; } to { visibility: hidden; } }
   @keyframes tumble-die {
-    0%, 100% { transform: perspective(130px); }
+    0%, 100% { visibility: visible; transform: perspective(130px); }
     27% { transform: perspective(130px) rotateX(-43deg) rotateY(32deg) rotateZ(-28deg) scale(.88); }
     57% { transform: perspective(130px) rotateX(26deg) rotateY(-54deg) rotateZ(36deg) scale(.9); }
     82% { transform: perspective(130px) rotateX(-22deg) rotateY(21deg) rotateZ(-12deg) scale(.96); }

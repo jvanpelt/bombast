@@ -12,7 +12,7 @@ const areaDescriptions = {
 };
 
 const timing = {
-  phase: 550, reveal: 940, move: 730, stay: 480, roll: 700, diceResult: 960, card: 930, blank: 600,
+  phase: 550, reveal: 940, move: 730, stay: 480, roll: 700, rollSpread: 500, diceResult: 960, card: 930, blank: 600,
   placement: 900, consume: 800, attack: 710, missile: 900, result: 1080, travel: 980, refill: 650,
 };
 
@@ -75,7 +75,7 @@ function affectedCells(events, players) {
 }
 
 // Project the resolved events into temporary board views for display.
-export function buildPlayback(before, after, events, timeScale = 1) {
+export function buildPlayback(before, after, events, timeScale = 1, visualRandom = Math.random) {
   const display = {
     board: [...before.board],
     players: structuredClone(before.players),
@@ -129,10 +129,15 @@ export function buildPlayback(before, after, events, timeScale = 1) {
     const rolling = new Set(event.rolls.map(roll => roll.player));
     const held = reroll ? previousDice.filter(die => !rolling.has(die.player)) : [];
     const heldDice = held.map(die => ({...die, held: true}));
+    const offsets = event.rolls.map(() => Math.round(visualRandom() * timing.rollSpread));
+    const first = Math.min(...offsets);
+    const rollingDice = event.rolls.map(({player}, index) => ({
+      player, value: null, delay: (offsets[index] - first) * timeScale,
+    }));
     frame({
-      ...cue, kind: 'dice', duration: timing.roll,
+      ...cue, kind: 'dice', duration: timing.roll + Math.max(...offsets) - first,
       title: reroll && !cardCue ? 'Rerolling the tie' : cue.title,
-      dice: [...heldDice, ...event.rolls.map(({player}) => ({player, value: null}))],
+      dice: [...heldDice, ...rollingDice],
       spoken: `${reroll ? 'Rerolling' : 'Rolling'}. ${rules[event.reason]}.`,
     });
     const marked = new Set(event.marked);

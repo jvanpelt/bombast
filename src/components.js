@@ -29,9 +29,11 @@ function boardDie(player, die, duration) {
     die.tied && 'is-tied', die.reference && 'is-reference', die.held && 'is-held'].filter(Boolean).join(' ');
   const faces = rolling ? rollingFaces.map((_, step) =>
     dieFace(rollingFaces[(step + player.id) % rollingFaces.length], step)).join('') : dieFace(die.value);
-  const timing = rolling ? `;--roll-duration:${duration}ms;--face-count:${rollingFaces.length}` : '';
-  return `<span class="${classes}" data-die-value="${die.value ?? 'rolling'}" aria-hidden="true"
-    style="--player:${player.color}${timing}">${faces}${rolling ? '<b class="die-pending">?</b>' : ''}</span>`;
+  const face = `<span class="${classes}" data-die-value="${die.value ?? 'rolling'}" aria-hidden="true"
+    style="--player:${player.color}">${faces}${rolling ? '<b class="die-pending">?</b>' : ''}</span>`;
+  return rolling ? `<span class="rolling-piece" aria-hidden="true"
+    style="--roll-delay:${die.delay}ms;--roll-duration:${duration - die.delay}ms;--face-count:${rollingFaces.length}">
+    ${cube(player)}${face}</span>` : face;
 }
 
 function liftedPiece(piece, id, reveal) {
