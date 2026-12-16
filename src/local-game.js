@@ -1,15 +1,24 @@
 import {applyAction, newGame, publicView} from './engine.js';
-import {living} from './game-state.js';
+import {living, random} from './game-state.js';
 import {botDecision} from './bots.js';
 import {describeEvent} from './game-log.js';
 
 export const SAVE_VERSION = 1;
 const LOG_LIMIT = 120;
+const BOT_NAMES = ['Ruckus', 'Flint', 'Sprocket', 'Fizz', 'Zip', 'Pebble',
+  'Tinker', 'Skitter', 'Scraps', 'Hopper', 'Pip', 'Clank'];
 
 export function startLocal({count, mode = 'solo', seed = Date.now() >>> 0}) {
   const state = newGame({count, seed});
   if (mode === 'pass') {
     for (const player of state.players) player.name = `Player ${player.id + 1}`;
+  } else if (mode === 'solo') {
+    const names = [...BOT_NAMES];
+    const nameRng = {seed: (seed ^ 0x85ebca6b) >>> 0};
+    for (const player of state.players.slice(1)) {
+      const index = Math.floor(random(nameRng) * names.length);
+      [player.name] = names.splice(index, 1);
+    }
   }
   return {saveVersion: SAVE_VERSION, mode, state, botSeed: (seed ^ 0x9e3779b9) >>> 0, log: []};
 }

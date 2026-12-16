@@ -3,6 +3,8 @@
 ## Confirmed direction
 Algorithmic computer opponents first. No LLM calls or paid model APIs, works offline. LLMs were discussed (Kimi via server proxy), but rejected as a runtime dependency for initial game. Design a common decision interface so alternate policies could be evaluated later without modifying engine. No assumption that an LLM is stronger for spatial/probability rules.
 
+New solo games draw a different character name for each bot from the roster in `src/local-game.js`. Names stay with the game when it is saved. The draw uses its own seeded random stream, separate from move decisions, dice, and the deck.
+
 ## Fairness and input
 Bot receives only public board, living positions, HP, public inventories, phase, legal moves/choices and optionally visible history. Never inspect human pending commitments or actual unseen deck order/future RNG. Use own seeded RNG stream for exploration or noise. For portal, forced displacement and Mind Control choose from legal destinations when asked; if bot is transported by control it chooses its own portal exit. Same legal actions and commitment flow as human. Validate responses regardless of policy.
 

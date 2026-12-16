@@ -251,6 +251,23 @@ test('local saves preserve hidden moves and bot randomness is independent of the
   assert.deepEqual(playLocal(snapshot, 48), playLocal(game, 48));
 });
 
+test('new solo games draw unique bot names and preserve them in saves', () => {
+  const options = {count:4, seed:42};
+  const game = startLocal(options);
+  const names = game.state.players.map(player => player.name);
+  assert.equal(names[0], 'You');
+  assert.equal(new Set(names).size, options.count);
+  assert.ok(names.slice(1).every(name => name && !name.startsWith('CPU ')));
+  assert.deepEqual(startLocal(options), game);
+  assert.notDeepEqual(startLocal({...options, seed:2026}).state.players.map(player => player.name), names);
+  assert.deepEqual(decodeSave(JSON.parse(JSON.stringify(game))), game);
+
+  const pass = startLocal({...options, mode:'pass'});
+  assert.deepEqual(pass.state.players.map(player => player.name), ['Player 1', 'Player 2', 'Player 3', 'Player 4']);
+  assert.equal(game.botSeed, pass.botSeed);
+  assert.deepEqual({...game.state, players:pass.state.players}, pass.state);
+});
+
 test('multiple seeded games finish headlessly, with valid cells and full card conservation', () => {
   for (const count of [2, 3, 4]) {
     for (const seed of [4, 72, 140]) {
