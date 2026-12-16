@@ -6,3 +6,7 @@ dist/
 docs/LOCAL-SOURCES.md
 /bombast-origianal-cards.svg
 /library-read-*/
+/firebase/functions/index.js
+/firebase/functions/.secret.local
+firebase-debug*.log
+firestore-debug.log

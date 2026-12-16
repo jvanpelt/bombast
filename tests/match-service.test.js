@@ -10,28 +10,23 @@ function testDatabase() {
     return {data: () => structuredClone(value)};
   };
   return {
-    collection: () => ({doc: id => ({
-      id,
-      create: value => {
-        assert.ok(!documents.has(id));
-        documents.set(id, structuredClone(value));
-      },
-      get: () => snapshot(id),
-    })}),
+    doc: id => ({id, get: () => snapshot(id)}),
     async runTransaction(run) {
       // Retry against the latest value if a concurrent transaction changes the document.
       while (true) {
         let read;
-        let write;
+        const writes = [];
         const value = await run({
           get: ({id}) => {
             read = {id, value: documents.get(id)};
             return snapshot(id);
           },
-          set: ({id}, next) => { write = {id, next}; },
+          set: ({id}, next) => { writes.push({id, next}); },
+          create: ({id}, next) => { writes.push({id, next, create: true}); },
         });
-        if (documents.get(read.id) !== read.value) continue;
-        if (write) documents.set(write.id, structuredClone(write.next));
+        if (read && documents.get(read.id) !== read.value) continue;
+        for (const write of writes) if (write.create) assert.ok(!documents.has(write.id));
+        for (const write of writes) documents.set(write.id, structuredClone(write.next));
         return value;
       }
     },
@@ -39,8 +34,9 @@ function testDatabase() {
 }
 
 function fixture(options) {
-  const store = createFirestoreMatchStore(testDatabase());
-  return {store, service: createMatchService(store, options)};
+  const db = testDatabase();
+  const store = createFirestoreMatchStore(db);
+  return {db, store, service: createMatchService(store, options)};
 }
 
 async function start(service) {
@@ -50,6 +46,25 @@ async function start(service) {
 }
 
 const commit = (id, cell, round = 1) => ({id, type: 'commit', cell, round});
+
+test('Firestore revisions publish each seat’s own move without publishing hidden state', async () => {
+  const {db, service, store} = fixture();
+  const id = await start(service);
+  await service.submit('host-uid', id, commit('opening', 1));
+  const revision = async (uid, number) => (await db.doc(`matchFeeds/${uid}/matches/${id}/updates/${number}`).get()).data();
+  const [host, guest, outsider] = await Promise.all([
+    revision('host-uid', 2), revision('guest-uid', 2), revision('outsider-uid', 2),
+  ]);
+  assert.equal(host.ownCommit, 1);
+  assert.equal(guest.ownCommit, null);
+  assert.equal(outsider, undefined);
+  assert.deepEqual(guest.events, [{type: 'commit', player: 0}]);
+  assert.deepEqual(guest.view.ready, [true, false]);
+  const {state} = await store.read(id);
+  assert.match(state.randomKey, /^[a-f0-9]{64}$/);
+  assert.ok(!JSON.stringify(guest).includes(state.randomKey));
+  assert.equal((await revision('host-uid', 1)).ownCommit, null);
+});
 
 test('an invite seats one guest, rejects other identities, and supports retry', async () => {
   const {service, store} = fixture();

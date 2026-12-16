@@ -28,6 +28,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build:playtest
+        env:
+          VITE_BOMBAST_FIREBASE_CONFIG: ${{ vars.BOMBAST_FIREBASE_CONFIG }}
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
       - name: Upload playtest build

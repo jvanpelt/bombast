@@ -8,6 +8,14 @@ Use Node 22.12+ (Vite 7 requirements), `npm install`, `npm test`, `npm run dev`,
 
 Test changes on `development` or a feature branch. Merge and push to `main` when ready to update the hosted game.
 
+## Hosted multiplayer beta
+
+GitHub Pages builds Multiplayer when the repository Actions variable `BOMBAST_FIREBASE_CONFIG` contains the Bombast Web app's public Firebase SDK configuration JSON. Keep `BOMBAST_BETA_HOST_KEY` in Firebase Secret Manager. A beta host link uses the game URL with `#beta=<host key>` and lets its recipient create matches. Match invites allow only invited guests to join. The Pages frontend is publicly reachable.
+
+The Bombast Playtest project uses anonymous Firebase Authentication and a Firestore database in `us-central1`. Install backend dependencies with `npm ci --prefix firebase/functions`. Build the trusted callable with `npm run build:firebase`. Deploy the callable and Firestore rules with `firebase deploy --only functions,firestore:rules --project bombast-playtest` before enabling the Pages configuration. Deploying Functions requires the project's Blaze plan. Set up the host key with `firebase functions:secrets:set BOMBAST_BETA_HOST_KEY --project bombast-playtest`.
+
+For emulator testing, place a disposable `BOMBAST_BETA_HOST_KEY` in the ignored `firebase/functions/.secret.local` file and export the same value as `BOMBAST_EMULATOR_HOST_KEY`. Run `npm run build:firebase` and then `firebase emulators:exec --project demo-bombast --only auth,firestore,functions 'node firebase/verify-emulator.mjs'`. The demo project exercises the callable and Firestore rules without touching hosted games.
+
 ## iPhone Home Screen
 
 In Safari, open the hosted game and choose **Share → Add to Home Screen**. Turn on **Open as Web App** if shown, then tap **Add**. The manifest requests standalone display. Both the launch URL and icon paths are relative to the site's directory so they work under `/bombast/` and at the root of a domain.

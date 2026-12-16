@@ -1,3 +1,7 @@
+import {hmac} from '@noble/hashes/hmac.js';
+import {sha256} from '@noble/hashes/sha2.js';
+import {hexToBytes} from '@noble/hashes/utils.js';
+
 export const SIZE = 7;
 export const BOARD_SIZE = SIZE * SIZE;
 export const MAX_HEALTH = 10;
@@ -52,6 +56,12 @@ export function attackArea(card, cell) {
 }
 
 export function random(rng) {
+  if (rng.randomKey) {
+    const counter = new DataView(new ArrayBuffer(4));
+    counter.setUint32(0, rng.seed++);
+    const digest = hmac(sha256, hexToBytes(rng.randomKey), new Uint8Array(counter.buffer));
+    return new DataView(digest.buffer, digest.byteOffset, digest.byteLength).getUint32(0) / 4294967296;
+  }
   rng.seed = (Math.imul(1664525, rng.seed) + 1013904223) >>> 0;
   return rng.seed / 4294967296;
 }
@@ -69,7 +79,7 @@ function shuffled(cards, state) {
   return deck;
 }
 
-export function newGame({count = 4, seed = Date.now() >>> 0} = {}) {
+export function newGame({count = 4, seed = Date.now() >>> 0, randomKey} = {}) {
   if (![2, 3, 4].includes(count)) throw Error('Invalid player count');
   const players = [0, 48, 6, 42].slice(0, count).map((pos, id) => ({
     id, pos, name: id === 0 ? 'You' : `CPU ${id}`, color: COLORS[id], hp: MAX_HEALTH, held: [],
@@ -78,6 +88,7 @@ export function newGame({count = 4, seed = Date.now() >>> 0} = {}) {
     version: VERSION, round: 1, seed: seed >>> 0, dice: [], board: [],
     deck: [], discard: [], players, nextChoiceId: 0, winner: null,
   };
+  if (randomKey) state.randomKey = randomKey;
   state.deck = shuffled(Object.entries(CARDS).flatMap(([id, info]) => Array(info.count).fill(id)), state);
   state.board = CELLS.map(() => state.deck.pop());
   for (const player of players) discardCell(state, player.pos);

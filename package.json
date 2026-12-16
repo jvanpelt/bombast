@@ -1,6 +1,6 @@
 {
   "name": "bombast",
-  "version": "0.3.9",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,9 +8,15 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test",
-    "build:playtest": "vite build --mode playtest"
+    "build:playtest": "vite build --mode playtest",
+    "build:firebase": "esbuild server/firebase-functions.js --bundle --platform=node --format=esm --target=node22 --external:firebase-admin --external:firebase-functions --outfile=firebase/functions/index.js"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
     "vite": "^7.2.2"
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.5.0",
+    "firebase": "^13.5.1"
   }
 }

@@ -1,20 +1,36 @@
+import {matchView} from './match-service.js';
+
 export function createFirestoreMatchStore(db) {
-  const matches = db.collection('privateMatches');
+  const privateMatch = id => db.doc(`privateMatches/${id}`);
+
+  function publish(transaction, id, match) {
+    for (const [seat, {uid}] of match.members.entries()) {
+      const revision = db.doc(`matchFeeds/${uid}/matches/${id}/updates/${match.revision}`);
+      transaction.create(revision, matchView(id, match, seat));
+    }
+  }
+
   return {
     async create(id, match) {
-      await matches.doc(id).create(match);
+      await db.runTransaction(async transaction => {
+        transaction.create(privateMatch(id), match);
+        publish(transaction, id, match);
+      });
     },
 
     async read(id) {
-      return (await matches.doc(id).get()).data();
+      return (await privateMatch(id).get()).data();
     },
 
     async transact(id, update) {
-      const ref = matches.doc(id);
+      const ref = privateMatch(id);
       return db.runTransaction(async transaction => {
         const current = (await transaction.get(ref)).data();
         const {next, value} = update(current);
-        if (next) transaction.set(ref, next);
+        if (next) {
+          transaction.set(ref, next);
+          if (next.revision !== current?.revision) publish(transaction, id, next);
+        }
         return value;
       });
     },

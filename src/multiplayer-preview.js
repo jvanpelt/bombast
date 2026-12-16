@@ -1,3 +1,5 @@
+import {inviteLink, matchCommand} from './multiplayer-client.js';
+
 const STORAGE_KEY = 'bombast-multiplayer-preview';
 
 class PreviewError extends Error {
@@ -29,13 +31,6 @@ async function newToken() {
 function session() {
   try { return JSON.parse(sessionStorage.getItem(STORAGE_KEY)) ?? {}; }
   catch { return {}; }
-}
-
-function inviteLink(code) {
-  if (!code) return '';
-  const url = new URL(location.href);
-  url.hash = new URLSearchParams({join: code});
-  return url.href;
 }
 
 async function streamMatches(response, publish) {
@@ -100,11 +95,7 @@ export async function openMultiplayerPreview(action, data) {
       }
     },
     async play(view, cell) {
-      const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
-      const action = view.choice
-        ? {id, type: 'choose', round: view.round, cell, choice: view.choice.id}
-        : {id, type: 'commit', round: view.round, cell};
-      await request(`submit/${match.id}`, {token, data: action, signal: controller.signal});
+      await request(`submit/${match.id}`, {token, data: matchCommand(view, cell), signal: controller.signal});
     },
     close() {
       controller.abort();

@@ -54,7 +54,7 @@ function gameAction(input, player) {
   return {id, type, player, round, cell, choice: type === 'choose' ? choice : null};
 }
 
-function snapshot(id, match, seat) {
+export function matchView(id, match, seat) {
   const {state, revision, lastEvents} = match;
   const view = state ? localView({state}, seat) : null;
   if (view?.choice && view.choice.target === undefined) delete view.choice.target;
@@ -90,7 +90,7 @@ export function createMatchService(store, {now = Date.now} = {}) {
         state: null, revision: 0, lastEvents: [],
       };
       await store.create(id, match);
-      return {...snapshot(id, match, 0), inviteCode: `${id}.${token}`, inviteExpiresAt};
+      return {...matchView(id, match, 0), inviteCode: `${id}.${token}`, inviteExpiresAt};
     },
 
     async join(uid, code, name) {
@@ -99,23 +99,23 @@ export function createMatchService(store, {now = Date.now} = {}) {
       if (!invite) throw new MatchError('not-found', 'Invite unavailable.');
       const [, id, token] = invite;
       const digest = inviteDigest(token);
-      const seed = randomBytes(4).readUInt32LE();
+      const randomKey = randomBytes(32).toString('hex');
       return store.transact(id, match => {
         if (match?.inviteDigest !== digest) {
           throw new MatchError('not-found', 'Invite unavailable.');
         }
         const seat = match.members.findIndex(member => member.uid === uid);
-        if (seat > 0) return {value: snapshot(id, match, seat)};
+        if (seat > 0) return {value: matchView(id, match, seat)};
         const count = match.count ?? DEFAULT_PLAYER_COUNT;
         if (seat === 0 || match.members.length >= count || match.inviteExpiresAt <= now()) {
           throw new MatchError('not-found', 'Invite unavailable.');
         }
         const nextSeat = match.members.length;
         const members = [...match.members, {uid, name: playerName(name, nextSeat), lastAction: null}];
-        const state = members.length === count ? newGame({count, seed}) : null;
+        const state = members.length === count ? newGame({count, seed: 0, randomKey}) : null;
         for (const player of state?.players ?? []) player.name = members[player.id].name;
         const next = {...match, members, state, revision: match.revision + 1};
-        return {next, value: snapshot(id, next, nextSeat)};
+        return {next, value: matchView(id, next, nextSeat)};
       });
     },
 
@@ -123,7 +123,7 @@ export function createMatchService(store, {now = Date.now} = {}) {
       requireIdentity(uid);
       requireMatchId(id);
       const match = await store.read(id);
-      return snapshot(id, match, memberSeat(match, uid));
+      return matchView(id, match, memberSeat(match, uid));
     },
 
     async submit(uid, matchId, command) {
@@ -138,7 +138,7 @@ export function createMatchService(store, {now = Date.now} = {}) {
               last.cell !== action.cell || last.choice !== action.choice) {
             throw new MatchError('invalid-argument', 'Action ID has already been used.');
           }
-          return {value: snapshot(matchId, match, seat)};
+          return {value: matchView(matchId, match, seat)};
         }
         if (!match.state) throw new MatchError('failed-precondition', 'Wait for all players to join.');
         let result;
@@ -153,7 +153,7 @@ export function createMatchService(store, {now = Date.now} = {}) {
           ...match, members, state: result.state,
           revision: match.revision + 1, lastEvents: result.events,
         };
-        return {next, value: snapshot(matchId, next, seat)};
+        return {next, value: matchView(matchId, next, seat)};
       });
     },
   };

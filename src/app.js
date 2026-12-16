@@ -9,6 +9,8 @@ import {resumeLocal, saveLocal} from './storage.js';
 
 const TEST_BUILD = import.meta.env?.MODE !== 'production';
 const DEVELOPMENT = import.meta.env.DEV;
+const FIREBASE_MULTIPLAYER = !!import.meta.env.VITE_BOMBAST_FIREBASE_CONFIG;
+const MULTIPLAYER = DEVELOPMENT || FIREBASE_MULTIPLAYER;
 const NEXT_ROUND_MESSAGE = 'Next round! Select your move.';
 const menuButton = (disabled = false) => `<button data-action="menu" aria-haspopup="dialog" aria-controls="game-menu"
   ${disabled ? 'disabled' : ''}>Menu</button>`;
@@ -133,11 +135,11 @@ class BombastApp extends HTMLElement {
       </div>
       <div class="menu">
         <label>Mode <select id="mode"><option value="solo">Single player</option><option value="pass">Pass &amp; play</option>
-          ${DEVELOPMENT ? '<option value="multi">Multiplayer</option>' : ''}</select></label>
+          ${MULTIPLAYER ? '<option value="multi">Multiplayer</option>' : ''}</select></label>
         <label>Total players <select id="count"><option>2</option><option>3</option><option selected>4</option></select></label>
         <button class="primary" data-action="start">Start game</button>
         <button data-action="resume">Resume last game</button>
-        ${DEVELOPMENT ? '<button data-action="resume-multiplayer">Resume multiplayer game</button>' : ''}
+        ${MULTIPLAYER ? '<button data-action="resume-multiplayer">Resume multiplayer game</button>' : ''}
         <p class="home-notice" role="status"></p>
       </div>
     </main>`;
@@ -148,7 +150,7 @@ class BombastApp extends HTMLElement {
   }
 
   get inviteCode() {
-    return DEVELOPMENT && new URLSearchParams(location.hash.slice(1)).get('join');
+    return MULTIPLAYER && new URLSearchParams(location.hash.slice(1)).get('join');
   }
 
   clearInvite() {
@@ -326,14 +328,16 @@ class BombastApp extends HTMLElement {
   }
 
   async connectMultiplayer(action, data, button) {
-    if (!DEVELOPMENT) return;
+    if (!MULTIPLAYER) return;
     const generation = ++this.generation;
     const notice = this.screen.querySelector('.home-notice');
     button.disabled = true;
     notice.textContent = 'Connecting…';
     try {
-      const {openMultiplayerPreview} = await import('./multiplayer-preview.js');
-      const connection = await openMultiplayerPreview(action, data);
+      const openMatch = FIREBASE_MULTIPLAYER
+        ? (await import('./multiplayer-firebase.js')).openFirebaseMatch
+        : (await import('./multiplayer-preview.js')).openMultiplayerPreview;
+      const connection = await openMatch(action, data);
       if (generation !== this.generation) {
         connection.close();
         return;
@@ -471,19 +475,19 @@ class BombastApp extends HTMLElement {
     if (action === 'start') {
       const count = Number(this.querySelector('#count').value);
       const mode = this.querySelector('#mode').value;
-      if (DEVELOPMENT && mode === 'multi') await this.connectMultiplayer('create', {count, name: this.playerName}, button);
+      if (MULTIPLAYER && mode === 'multi') await this.connectMultiplayer('create', {count, name: this.playerName}, button);
       else this.load(startLocal({count, mode, playerName: this.playerName}));
       return;
     }
-    if (DEVELOPMENT && action === 'join-multiplayer') {
+    if (MULTIPLAYER && action === 'join-multiplayer') {
       await this.connectMultiplayer('join', {code: this.inviteCode, name: this.querySelector('#join-name').value}, button);
       return;
     }
-    if (DEVELOPMENT && action === 'resume-multiplayer') {
+    if (MULTIPLAYER && action === 'resume-multiplayer') {
       await this.connectMultiplayer('resume', undefined, button);
       return;
     }
-    if (DEVELOPMENT && action === 'copy-invite' && this.multiplayer?.invite) {
+    if (MULTIPLAYER && action === 'copy-invite' && this.multiplayer?.invite) {
       const notice = this.screen.querySelector('.home-notice');
       try {
         await navigator.clipboard.writeText(this.multiplayer.invite);
