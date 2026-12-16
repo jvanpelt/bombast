@@ -1,5 +1,5 @@
-import {PHASES, distance} from './engine.js';
-import {actionBanner, escape} from './components.js';
+import {distance} from './engine.js';
+import {actionBanner, escape, screenDialog} from './components.js';
 import {animateBeat} from './effects.js';
 import {buildPlayback} from './playback.js';
 import {coordinates} from './game-log.js';
@@ -8,6 +8,8 @@ import {GAME_SPEEDS, loadGameSpeed, saveGameSpeed} from './preferences.js';
 import {resumeLocal, saveLocal} from './storage.js';
 
 const TEST_BUILD = import.meta.env?.MODE !== 'production';
+const menuButton = (disabled = false) => `<button data-action="menu" aria-haspopup="dialog" aria-controls="game-menu"
+  ${disabled ? 'disabled' : ''}>Menu</button>`;
 
 class BombastApp extends HTMLElement {
   game = null;
@@ -21,12 +23,7 @@ class BombastApp extends HTMLElement {
   connectedCallback() {
     this.gameSpeed = loadGameSpeed();
     this.innerHTML = `<div class="screen"></div><div class="sr-only" role="status" aria-atomic="true"></div>
-      <dialog id="game-menu" class="game-menu" aria-labelledby="game-menu-title">
-        <div class="game-menu-content">
-          <header class="game-menu-heading">
-            <h1 id="game-menu-title">Menu</h1>
-            <button type="button" data-action="close-menu" autofocus>Return to game</button>
-          </header>
+      ${screenDialog('game-menu', 'Menu', `
           <div class="game-save">
             <button type="button" data-action="save">Save current game</button>
             <p class="menu-feedback" role="status"></p>
@@ -42,13 +39,17 @@ class BombastApp extends HTMLElement {
             </fieldset>
             <p class="menu-feedback" role="status"></p>
           </section>
-        </div>
-      </dialog>`;
+          <div class="menu-actions">
+            <button data-action="home">Home</button>
+            ${TEST_BUILD ? '<button data-action="dev" aria-haspopup="dialog" aria-controls="game-developer" hidden>Developer mode</button>' : ''}
+          </div>
+          <div class="menu-history"></div>`)}`;
     this.screen = this.querySelector('.screen');
     this.live = this.querySelector('[role="status"]');
     this.gameMenu = this.querySelector('#game-menu');
     this.saveFeedback = this.gameMenu.querySelector('.game-save .menu-feedback');
     this.speedFeedback = this.gameMenu.querySelector('.game-preferences .menu-feedback');
+    this.menuHistory = this.gameMenu.querySelector('.menu-history');
     this.gameMenu.addEventListener('close', () => this.focusAfter(null, '[data-action="menu"]'));
     this.home();
     this.addEventListener('click', event => this.clicked(event));
@@ -64,8 +65,11 @@ class BombastApp extends HTMLElement {
     });
     if (TEST_BUILD) {
       import('./dev-tools.js').then(({DeveloperTools}) => {
-        this.developer = new DeveloperTools();
-        if (this.game && !this.playback) this.render();
+        this.insertAdjacentHTML('beforeend', screenDialog('game-developer', 'Developer tools', '<div class="dev-content"></div>'));
+        this.devDialog = this.querySelector('#game-developer');
+        this.devDialog.addEventListener('close', () => this.focusAfter(null, '[data-action="menu"]'));
+        this.developer = new DeveloperTools(this.devDialog.querySelector('.dev-content'));
+        if (this.gameMenu.open && this.game?.mode === 'solo') this.gameMenu.querySelector('[data-action="dev"]').hidden = false;
       }).catch(() => {});
     }
   }
@@ -77,6 +81,7 @@ class BombastApp extends HTMLElement {
   home() {
     this.stopPlayback();
     this.gameMenu.close();
+    this.devDialog?.close();
     this.generation++;
     this.game = null;
     this.handoff = false;
@@ -96,10 +101,6 @@ class BombastApp extends HTMLElement {
     return this.game.mode === 'solo' ? 0 : nextActor(this.game);
   }
 
-  get editing() {
-    return this.game.mode === 'solo' && this.developer?.open;
-  }
-
   get timeScale() {
     return GAME_SPEEDS[this.gameSpeed];
   }
@@ -107,6 +108,8 @@ class BombastApp extends HTMLElement {
   load(game, message = '') {
     this.stopPlayback();
     this.gameMenu.close();
+    this.devDialog?.close();
+    this.menuHistory.replaceChildren();
     this.generation++;
     this.game = game;
     this.handoff = game.mode === 'pass' && game.state.stage !== 'ended';
@@ -161,43 +164,32 @@ class BombastApp extends HTMLElement {
     return 'Select a destination, then commit.';
   }
 
-  render(preservedLog) {
+  render() {
     if (!this.game) return;
     const frame = this.playback?.frames[this.playback.index];
     const view = frame?.view ?? localView(this.game, this.viewer);
     const viewer = frame ? null : this.viewer;
-    const editing = !frame && this.editing;
     const focused = document.activeElement;
     const focusSelector = this.contains(focused) && (
       focused.id && `#${focused.id}` ||
       focused.dataset.cell !== undefined && `[data-cell="${focused.dataset.cell}"]` ||
       focused.dataset.action && `[data-action="${focused.dataset.action}"]`
     );
-    const logOpen = preservedLog ?? this.querySelector('.round-log')?.open;
-    const homeButton = '<button data-action="home" aria-label="Home">‹</button>';
     if (this.handoff && !frame) {
       const name = view.players[viewer]?.name;
       this.live.textContent = `Pass to ${name}.`;
-      this.screen.innerHTML = `<main class="home handoff">${homeButton}
+      this.screen.innerHTML = `<main class="home handoff">
         <div class="menu"><h1>Pass to ${escape(name)}</h1>
           <p>Hand over the device before continuing.</p>
-          <button class="primary" data-action="ready">Ready</button>
-        </div>${this.history(logOpen)}</main>`;
+          <div class="actions"><button class="primary" data-action="ready">Ready</button>${menuButton()}</div>
+        </div></main>`;
       this.focusAfter(focusSelector, '[data-action="ready"]');
       return;
     }
 
     const watching = this.game.mode === 'solo' && !view.players[0].hp;
     const ended = view.stage === 'ended';
-    const phase = editing && this.developer.previewPhase !== null
-      ? this.developer.previewPhase : view.phase;
     const acting = frame?.actor ?? view.choice?.player;
-    let stage = 'Resolving';
-    if (ended) stage = 'Game over';
-    else if (view.stage === 'planning') stage = 'Planning';
-    else if (PHASES[phase]) stage = PHASES[phase] + ' phase';
-    else if (frame?.kind === 'refill') stage = 'Refill';
-    else if (frame || view.stage === 'movement') stage = phase === 5 ? 'Blank cards' : 'Movement';
     const instruction = this.instruction(view);
     const status = this.message || instruction;
     const statusMessage = view.choice && status !== instruction ? `${status} ${instruction}` : status;
@@ -207,9 +199,6 @@ class BombastApp extends HTMLElement {
     if (ended) label = 'Rematch';
     if (frame) label = 'Resolving round…';
     this.screen.innerHTML = `<main class="game" style="--time-scale:${this.timeScale}">
-      <header>${homeButton}<strong>BOMBAST!</strong>${!frame && this.game.mode === 'solo' && this.developer
-        ? `<button data-action="dev" aria-pressed="${Boolean(editing)}">DEV</button>` : '<span></span>'}</header>
-      <div class="round"><b>Round ${view.round}</b><span>${stage}</span></div>
       <bombast-phase-indicator></bombast-phase-indicator>
       <div class="panels top"></div>
       ${actionBanner(frame, statusMessage)}
@@ -217,11 +206,10 @@ class BombastApp extends HTMLElement {
       <div class="panels bottom"></div>
       <div class="actions"><button class="primary" data-action="${ended ? 'rematch' : 'play'}"
         ${!frame && (ended || watching || view.legal.includes(this.selected)) ? '' : 'disabled'}>${label}</button>
-        <button data-action="menu" aria-haspopup="dialog" aria-controls="game-menu" ${frame ? 'disabled' : ''}>Menu</button></div>
-      ${frame ? '' : this.history(logOpen)}${editing ? this.developer.markup(this.game) : ''}
+        ${menuButton(Boolean(frame))}</div>
     </main>`;
-    this.screen.querySelector('bombast-phase-indicator').draw(phase);
-    this.screen.querySelector('bombast-board').draw(view, frame ? null : this.selected, viewer, editing, frame);
+    this.screen.querySelector('bombast-phase-indicator').draw(view.phase);
+    this.screen.querySelector('bombast-board').draw(view, frame ? null : this.selected, viewer, false, frame);
     for (const id of [0,2,3,1]) {
       const player = view.players[id];
       if (!player) continue;
@@ -246,10 +234,13 @@ class BombastApp extends HTMLElement {
 
   async clicked(event) {
     const cell = event.target.closest('[data-cell]');
+    if (cell && this.devDialog?.open && this.devDialog.contains(cell)) {
+      this.developer.selectCell(Number(cell.dataset.cell), this, cell);
+      return;
+    }
     if (cell && this.game && !this.handoff && !this.playback) {
       const candidate = Number(cell.dataset.cell);
       const view = localView(this.game, this.viewer);
-      if (this.editing) this.developer.cell = candidate;
       if (view.legal.includes(candidate)) {
         this.selected = candidate;
         const player = view.players[this.viewer];
@@ -292,9 +283,12 @@ class BombastApp extends HTMLElement {
       this.screen.querySelector('[data-cell]:not(:disabled)')?.focus({preventScroll:true});
     } else if (action === 'menu') {
       this.saveFeedback.textContent = '';
+      this.menuHistory.innerHTML = this.history(Boolean(this.menuHistory.querySelector('.round-log')?.open));
+      const devButton = this.gameMenu.querySelector('[data-action="dev"]');
+      if (devButton) devButton.hidden = this.game.mode !== 'solo' || !this.developer;
       this.gameMenu.showModal();
-    } else if (action === 'close-menu') {
-      this.gameMenu.close();
+    } else if (action === 'close-dialog') {
+      event.target.closest('dialog').close();
     } else if (action === 'save') {
       const saving = this.game;
       this.saveFeedback.textContent = 'Saving…';
@@ -302,12 +296,13 @@ class BombastApp extends HTMLElement {
       if (saving === this.game && this.gameMenu.open) {
         this.saveFeedback.textContent = saved ? 'Game saved.' : 'This browser could not save the game.';
       }
-    } else if (action === 'dev' && this.developer) {
-      this.developer.open = !this.developer.open;
-      this.render();
-    } else if (action.startsWith('dev-') && this.editing) {
+    } else if (action === 'dev' && this.game.mode === 'solo' && this.developer) {
+      this.gameMenu.close();
+      this.developer.render(this);
+      this.devDialog.showModal();
+    } else if (action.startsWith('dev-') && this.devDialog?.open) {
       try { this.developer.action(action, this); }
-      catch (error) { this.notice(error.message); }
+      catch (error) { this.developer.notice(error.message); }
     } else if (action === 'rematch') {
       this.load(startLocal({count:this.game.state.players.length, mode:this.game.mode}));
     } else if (action === 'play') {
@@ -332,7 +327,7 @@ class BombastApp extends HTMLElement {
       this.persist();
       if (frames.length) {
         this.playback = {
-          frames, index: 0, timer: null, logOpen: Boolean(this.querySelector('.round-log')?.open),
+          frames, index: 0, timer: null,
           moveFocus: document.activeElement?.matches('[data-action="play"]:focus-visible'),
         };
         this.presentFrame();
@@ -354,7 +349,7 @@ class BombastApp extends HTMLElement {
     const frame = playback.frames[playback.index];
     if (!frame) {
       this.stopPlayback();
-      this.render(playback.logOpen);
+      this.render();
       if (playback.moveFocus && !this.handoff && document.activeElement === document.body) {
         this.focusAfter(null, this.game.state.choice ? '.tile.legal' : '[data-action="play"], [data-action="rematch"]');
       }
@@ -369,13 +364,6 @@ class BombastApp extends HTMLElement {
     animateBeat(this.querySelector('.board-wrap'), frame, this.timeScale);
   }
 
-  previewMissile(from, to) {
-    this.notice('Missile effect preview.');
-    const board = this.querySelector('.board-wrap');
-    animateBeat(board, {kind:'effect', card:'missile', focus:[from], affected:[to], area:[]}, this.timeScale);
-    const overlay = board.querySelector('.fx');
-    setTimeout(() => overlay.replaceChildren(), 900 * this.timeScale);
-  }
 }
 
 customElements.define('bombast-app', BombastApp);

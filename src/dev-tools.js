@@ -1,5 +1,8 @@
-import {BOARD_SIZE, CARDS, HELD_CARDS, die} from './engine.js';
+import {version} from '../package.json';
+import {BOARD_SIZE, CARDS, HELD_CARDS, PHASES, die} from './engine.js';
 import {escape} from './components.js';
+import {animateBeat} from './effects.js';
+import {localView} from './local-game.js';
 import {decodeSave} from './save-format.js';
 
 const numberInRange = (value, max) => Math.min(max, Math.max(0, Math.trunc(Number(value)) || 0));
@@ -15,10 +18,13 @@ function takeCard(state, id) {
 }
 
 export class DeveloperTools {
-  open = false;
   cell = 0;
   player = 0;
   previewPhase = null;
+
+  constructor(panel) {
+    this.panel = panel;
+  }
 
   reset() {
     this.cell = 0;
@@ -30,13 +36,26 @@ export class DeveloperTools {
     return game.state.stage === 'planning' && game.state.commits.every(cell => cell === null);
   }
 
-  markup(game) {
-    if (!this.open) return '';
+  render(app) {
+    const {game} = app;
     const state = game.state;
     const player = state.players[this.player] ?? state.players[0];
     const disabled = this.canEdit(game) ? '' : 'disabled';
     const options = Object.entries(CARDS).map(([id, card]) => `<option value="${id}">${card.name}</option>`).join('');
-    return `<section class="dev"><h2>Developer tools</h2>
+    const focused = this.panel.contains(document.activeElement) && document.activeElement;
+    const control = focused && (focused.id ? `#${focused.id}` : `[data-action="${focused.dataset.action}"]`);
+    this.panel.innerHTML = `<p class="dev-version">Version ${version}</p>
+      <section class="dev-preview" style="--time-scale:${app.timeScale}">
+        <div class="dev-grid dev-preview-actions">
+          <button data-action="dev-roll">Preview die</button>
+          <button data-action="dev-phase">Preview next phase</button>
+          <button data-action="dev-missile">Preview missile</button>
+        </div>
+        <p class="dev-feedback" role="status" aria-atomic="true"></p>
+        <bombast-phase-indicator></bombast-phase-indicator>
+        <div class="board-wrap"><bombast-board></bombast-board><div class="fx" aria-hidden="true"></div></div>
+      </section>
+      <section class="dev">
       <fieldset class="dev-grid" ${disabled}>
         <label>Board cell <input id="dev-cell" type="number" min="0" max="48" value="${this.cell}"></label>
         <label>Card <select id="dev-card">${options}<option value="empty">Empty</option></select></label>
@@ -53,15 +72,33 @@ export class DeveloperTools {
         <button data-action="dev-queue">Set dice queue</button>
       </fieldset>
       <div class="dev-grid">
-        <button data-action="dev-roll">Preview die</button>
-        <button data-action="dev-phase">Preview next phase</button>
-        <button data-action="dev-missile">Preview missile</button>
         <button data-action="dev-export">Export state</button>
         <label class="file">Import JSON<input type="file" id="dev-import" accept="application/json,.json"></label>
       </div>
-      <p>${disabled ? 'Board edits are available between rounds.' : 'Click a cell to target it for editing. Queued rolls run before seeded random rolls.'}
+      <p>${disabled ? 'Board edits are available between rounds.' : 'Select a board cell to edit. Queued rolls run before seeded random rolls.'}
         Deck ${state.deck.length}, discard ${state.discard.length}.</p>
     </section>`;
+    this.drawPreview(app);
+    if (control) this.panel.querySelector(control)?.focus({preventScroll:true});
+  }
+
+  drawPreview(app) {
+    const view = localView(app.game, app.viewer);
+    this.panel.querySelector('bombast-phase-indicator').draw(this.previewPhase ?? view.phase);
+    this.panel.querySelector('bombast-board').draw({...view, legal:[]}, this.cell, null, this.canEdit(app.game));
+  }
+
+  selectCell(cell, app, tile) {
+    if (!this.canEdit(app.game)) return;
+    const focused = document.activeElement === tile;
+    this.cell = cell;
+    this.panel.querySelector('#dev-cell').value = this.cell;
+    this.drawPreview(app);
+    if (focused) this.panel.querySelector(`[data-cell="${cell}"]`).focus({preventScroll:true});
+  }
+
+  notice(message) {
+    this.panel.querySelector('.dev-feedback').textContent = message;
   }
 
   action(action, app) {
@@ -78,21 +115,30 @@ export class DeveloperTools {
       return;
     }
     if (action === 'dev-roll') {
-      app.notice(`Preview roll: ${die(structuredClone(state))}.`);
+      this.notice(`Preview roll: ${die(structuredClone(state))}.`);
       return;
     }
     if (action === 'dev-phase') {
-      this.previewPhase = ((this.previewPhase ?? -1) + 1) % 5;
-      app.notice('Phase preview.');
+      this.previewPhase = ((this.previewPhase ?? -1) + 1) % PHASES.length;
+      this.panel.querySelector('bombast-phase-indicator').draw(this.previewPhase);
+      this.notice(`${PHASES[this.previewPhase]} phase preview.`);
       return;
     }
     if (action === 'dev-missile') {
       const target = state.players.find(p => p.id !== this.player && p.hp);
-      if (target) app.previewMissile(state.players[this.player].pos, target.pos);
+      if (target) {
+        const board = this.panel.querySelector('.board-wrap');
+        const overlay = board.querySelector('.fx');
+        overlay.replaceChildren();
+        animateBeat(board, {kind:'effect', card:'missile', focus:[state.players[this.player].pos], affected:[target.pos], area:[]}, app.timeScale);
+        clearTimeout(this.previewTimer);
+        this.previewTimer = setTimeout(() => overlay.replaceChildren(), 900 * app.timeScale);
+        this.notice('Missile effect preview.');
+      }
       return;
     }
     if (!this.canEdit(game)) return;
-    const field = id => app.querySelector('#dev-'+id).value;
+    const field = id => this.panel.querySelector('#dev-'+id).value;
     const player = state.players[this.player];
     switch (action) {
       case 'dev-place': {
@@ -132,6 +178,7 @@ export class DeveloperTools {
     }
     app.persist();
     app.render();
+    this.render(app);
   }
 
   async change(event, app) {
@@ -139,10 +186,11 @@ export class DeveloperTools {
     if (input.id === 'dev-cell') {
       this.cell = numberInRange(input.value, BOARD_SIZE - 1);
       input.value = this.cell;
+      this.drawPreview(app);
     }
     if (input.id === 'dev-player') {
       this.player = Number(input.value);
-      app.render();
+      this.render(app);
     }
     if (input.id === 'dev-import' && input.files[0]) {
       const file = input.files[0];
@@ -151,11 +199,11 @@ export class DeveloperTools {
         if (file.size > 250_000) throw Error('File is too large for a local save.');
         const game = decodeSave(JSON.parse(await file.text()));
         if (app.game === sourceGame) {
-          app.load(game);
+          app.load(game, 'Game state imported.');
           app.persist();
         }
       } catch (error) {
-        if (app.game === sourceGame) app.notice(`Invalid state. ${error.message}`);
+        if (app.game === sourceGame) this.notice(`Invalid state. ${error.message}`);
       }
     }
   }

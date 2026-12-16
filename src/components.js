@@ -1,4 +1,4 @@
-import {CARDS, PHASES, distance} from './engine.js';
+import {CARDS, MAX_HEALTH, PHASES, distance} from './engine.js';
 import {coordinates} from './game-log.js';
 import {icon} from './icons.js';
 
@@ -9,6 +9,18 @@ const cube = player => `<span class="piece" aria-hidden="true" style="--player:$
 const choiceCards = {portal:'portal', control:'control'};
 const pipCells = [[], [5], [1,9], [1,5,9], [1,3,7,9], [1,3,5,7,9], [1,3,4,6,7,9]];
 const rollingFaces = [2,6,1,4,3,5,4];
+
+export function screenDialog(id, title, content) {
+  return `<dialog id="${id}" class="screen-dialog" aria-labelledby="${id}-title">
+    <div class="screen-dialog-content">
+      <header class="screen-dialog-heading">
+        <h1 id="${id}-title">${title}</h1>
+        <button type="button" data-action="close-dialog" autofocus>Return to game</button>
+      </header>
+      ${content}
+    </div>
+  </dialog>`;
+}
 
 function boardFace(id, occupied) {
   return id && id !== 'blank' ? `<span class="symbol ${occupied ? 'occupied' : ''}">${icon(id)}</span>` : '';
@@ -101,13 +113,24 @@ class PlayerPanel extends HTMLElement {
     this.classList.toggle('active-player', active);
     this.classList.toggle('acting-player', acting);
     const status = !player.hp ? 'Eliminated' : winner ? 'Winner' : acting ? 'Acting' : ready ? 'Ready' : '';
-    this.innerHTML = `<div class="player-head"><strong><span class="dot"></span>${escape(player.name)}</strong>
-      <span>${player.hp}/10</span></div>
-      <div class="health" aria-label="${player.hp} health">${Array.from({length:10}, (_, i) =>
+    const counts = new Map();
+    for (const id of player.held) counts.set(id, (counts.get(id) ?? 0) + 1);
+    const held = [...counts].map(([id, count]) => {
+      const name = CARDS[id].name;
+      const label = count > 1 ? `${count} ${name} cards` : name;
+      return `<span class="held-card" title="${label}" role="img" aria-label="${label}">${icon(id)}
+        ${count > 1 ? `<b aria-hidden="true">×${count}</b>` : ''}</span>`;
+    }).join('');
+    this.innerHTML = `<div class="player-head">
+      <strong><span class="dot"></span><span class="player-name">${escape(player.name)}</span></strong>
+      ${status ? `<small class="player-state">${status}</small>` : ''}
+      <span class="player-hp" aria-label="${player.hp} of ${MAX_HEALTH} health">${player.hp}/${MAX_HEALTH}</span>
+    </div>
+    <div class="player-resources">
+      <div class="held" role="group" aria-label="${held ? 'Held cards' : 'No held cards'}">${held}</div>
+      <div class="health" aria-hidden="true">${Array.from({length:MAX_HEALTH}, (_, i) =>
         `<i class="${i < player.hp ? 'full' : ''}"></i>`).join('')}</div>
-      <div class="held" aria-label="Held cards">${player.held.map(id =>
-        `<span title="${CARDS[id].name}" role="img" aria-label="${CARDS[id].name}">${icon(id)}</span>`).join('')}
-        ${status ? `<small>${status}</small>` : ''}</div>`;
+    </div>`;
   }
 }
 
