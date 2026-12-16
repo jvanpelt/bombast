@@ -4,7 +4,7 @@ import {animateBeat} from './effects.js';
 import {buildPlayback} from './playback.js';
 import {coordinates} from './game-log.js';
 import {localView, nextActor, playLocal, startLocal} from './local-game.js';
-import {GAME_SPEEDS, loadGameSpeed, saveGameSpeed} from './preferences.js';
+import {GAME_SPEEDS, MAX_PLAYER_NAME_LENGTH, loadGameSpeed, loadPlayerName, saveGameSpeed, savePlayerName} from './preferences.js';
 import {resumeLocal, saveLocal} from './storage.js';
 
 const TEST_BUILD = import.meta.env?.MODE !== 'production';
@@ -22,6 +22,7 @@ class BombastApp extends HTMLElement {
 
   connectedCallback() {
     this.gameSpeed = loadGameSpeed();
+    this.playerName = loadPlayerName();
     this.innerHTML = `<div class="screen"></div><div class="sr-only" role="status" aria-atomic="true"></div>
       ${screenDialog('game-menu', 'Menu', `
           <div class="game-save">
@@ -30,6 +31,14 @@ class BombastApp extends HTMLElement {
           </div>
           <section class="game-preferences" aria-labelledby="game-preferences-title">
             <h2 id="game-preferences-title">Preferences</h2>
+            <form class="name-control">
+              <label for="menu-player-name">Player name</label>
+              <div class="name-fields">
+                <input id="menu-player-name" type="text" autocomplete="nickname" maxlength="${MAX_PLAYER_NAME_LENGTH}">
+                <button type="submit">Set name</button>
+              </div>
+              <p class="menu-feedback" role="status"></p>
+            </form>
             <fieldset class="speed-control">
               <legend>Game speed</legend>
               <div class="speed-options">${Object.keys(GAME_SPEEDS).map(speed => `<label>
@@ -37,7 +46,7 @@ class BombastApp extends HTMLElement {
                 <span>${speed[0].toUpperCase() + speed.slice(1)}</span>
               </label>`).join('')}</div>
             </fieldset>
-            <p class="menu-feedback" role="status"></p>
+            <p class="menu-feedback speed-feedback" role="status"></p>
           </section>
           <div class="menu-actions">
             <button data-action="home">Home</button>
@@ -48,9 +57,16 @@ class BombastApp extends HTMLElement {
     this.live = this.querySelector('[role="status"]');
     this.gameMenu = this.querySelector('#game-menu');
     this.saveFeedback = this.gameMenu.querySelector('.game-save .menu-feedback');
-    this.speedFeedback = this.gameMenu.querySelector('.game-preferences .menu-feedback');
+    this.speedFeedback = this.gameMenu.querySelector('.speed-feedback');
+    this.nameForm = this.gameMenu.querySelector('.name-control');
+    this.nameInput = this.nameForm.querySelector('input');
+    this.nameFeedback = this.nameForm.querySelector('.menu-feedback');
     this.menuHistory = this.gameMenu.querySelector('.menu-history');
     this.gameMenu.addEventListener('close', () => this.focusAfter(null, '[data-action="menu"]'));
+    this.nameForm.addEventListener('submit', event => {
+      event.preventDefault();
+      this.setPlayerName();
+    });
     this.home();
     this.addEventListener('click', event => this.clicked(event));
     this.addEventListener('change', event => {
@@ -127,6 +143,27 @@ class BombastApp extends HTMLElement {
 
   notice(message) {
     this.message = message;
+    this.render();
+  }
+
+  setPlayerName() {
+    if (!this.gameMenu.open || !this.game) return;
+    const player = this.game.state.players[this.viewer];
+    if (!player) return;
+    const name = this.nameInput.value.trim();
+    if (name.length > MAX_PLAYER_NAME_LENGTH) {
+      this.nameFeedback.textContent = `Use ${MAX_PLAYER_NAME_LENGTH} characters or fewer.`;
+      return;
+    }
+    const solo = this.game.mode === 'solo';
+    player.name = name || (solo ? 'You' : `Player ${player.id + 1}`);
+    this.nameInput.value = player.name;
+    this.nameFeedback.textContent = 'Name updated.';
+    if (solo) {
+      this.playerName = name;
+      try { savePlayerName(name); }
+      catch { this.nameFeedback.textContent = 'Name updated for this session.'; }
+    }
     this.render();
   }
 
@@ -260,7 +297,8 @@ class BombastApp extends HTMLElement {
       return;
     }
     if (action === 'start') {
-      this.load(startLocal({count:Number(this.querySelector('#count').value), mode:this.querySelector('#mode').value}));
+      this.load(startLocal({count:Number(this.querySelector('#count').value), mode:this.querySelector('#mode').value,
+        playerName:this.playerName}));
       return;
     }
     if (action === 'resume') {
@@ -283,6 +321,10 @@ class BombastApp extends HTMLElement {
       this.screen.querySelector('[data-cell]:not(:disabled)')?.focus({preventScroll:true});
     } else if (action === 'menu') {
       this.saveFeedback.textContent = '';
+      const player = this.game.state.players[this.viewer];
+      this.nameForm.hidden = !player;
+      this.nameInput.value = player?.name ?? '';
+      this.nameFeedback.textContent = '';
       this.menuHistory.innerHTML = this.history(Boolean(this.menuHistory.querySelector('.round-log')?.open));
       const devButton = this.gameMenu.querySelector('[data-action="dev"]');
       if (devButton) devButton.hidden = this.game.mode !== 'solo' || !this.developer;
@@ -304,7 +346,7 @@ class BombastApp extends HTMLElement {
       try { this.developer.action(action, this); }
       catch (error) { this.developer.notice(error.message); }
     } else if (action === 'rematch') {
-      this.load(startLocal({count:this.game.state.players.length, mode:this.game.mode}));
+      this.load(startLocal({count:this.game.state.players.length, mode:this.game.mode, playerName:this.playerName}));
     } else if (action === 'play') {
       this.play();
     }

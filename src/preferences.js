@@ -1,6 +1,8 @@
 export const GAME_SPEEDS = {slow: 1.6, medium: 1.25, fast: 1, super: 0.65};
+export const MAX_PLAYER_NAME_LENGTH = 24;
 
 const GAME_SPEED_KEY = 'bombast-game-speed';
+const PLAYER_NAME_KEY = 'bombast-player-name';
 
 export function loadGameSpeed() {
   try {
@@ -14,4 +16,17 @@ export function loadGameSpeed() {
 
 export function saveGameSpeed(speed) {
   localStorage.setItem(GAME_SPEED_KEY, speed);
+}
+
+export function loadPlayerName() {
+  try {
+    const name = localStorage.getItem(PLAYER_NAME_KEY)?.trim() ?? '';
+    return name.length <= MAX_PLAYER_NAME_LENGTH ? name : '';
+  } catch {
+    return '';
+  }
+}
+
+export function savePlayerName(name) {
+  localStorage.setItem(PLAYER_NAME_KEY, name);
 }

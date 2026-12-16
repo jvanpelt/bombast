@@ -7,17 +7,25 @@ export const SAVE_VERSION = 1;
 const LOG_LIMIT = 120;
 const BOT_NAMES = ['Ruckus', 'Flint', 'Sprocket', 'Fizz', 'Zip', 'Pebble',
   'Tinker', 'Skitter', 'Scraps', 'Hopper', 'Pip', 'Clank'];
+const BOT_TITLES = ['Captain', 'Major', 'Colonel', 'General', 'Sergeant', 'Admiral',
+  'Commodore', 'Marshal', 'Centurion', 'Tribune', 'Commandant', 'Capitán'];
 
-export function startLocal({count, mode = 'solo', seed = Date.now() >>> 0}) {
+function draw(pool, rng) {
+  const index = Math.floor(random(rng) * pool.length);
+  return pool.splice(index, 1)[0];
+}
+
+export function startLocal({count, mode = 'solo', seed = Date.now() >>> 0, playerName = ''}) {
   const state = newGame({count, seed});
   if (mode === 'pass') {
     for (const player of state.players) player.name = `Player ${player.id + 1}`;
   } else if (mode === 'solo') {
+    state.players[0].name = playerName.trim() || state.players[0].name;
     const names = [...BOT_NAMES];
+    const titles = [...BOT_TITLES];
     const nameRng = {seed: (seed ^ 0x85ebca6b) >>> 0};
     for (const player of state.players.slice(1)) {
-      const index = Math.floor(random(nameRng) * names.length);
-      [player.name] = names.splice(index, 1);
+      player.name = `${draw(titles, nameRng)} ${draw(names, nameRng)}`;
     }
   }
   return {saveVersion: SAVE_VERSION, mode, state, botSeed: (seed ^ 0x9e3779b9) >>> 0, log: []};

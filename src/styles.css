@@ -35,7 +35,7 @@ fieldset.dev-grid{min-width:0;border:0;padding:0;margin:0 0 10px}
 
 .player-head { display: flex; align-items: center; gap: 5px; font-size: 11px; }
 .player-head strong { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.player-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-name { overflow-wrap: anywhere; line-height: 1.2; }
 .dot { flex: 0 0 9px; height: 9px; border-radius: 2px; background: var(--player); }
 .player-hp { margin-inline-start: auto; white-space: nowrap; }
 .player-state { color: var(--muted); font-size: 9px; white-space: nowrap; }
@@ -103,6 +103,19 @@ body:has(.screen-dialog[open]) { overflow: hidden; }
 .screen-dialog-heading button { flex-shrink: 0; min-height: 44px; font-size: 14px; padding-inline: 12px; }
 .game-preferences { padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: #242c31; }
 .game-preferences h2 { margin: 0 0 14px; font-size: 17px; }
+.name-control { margin-bottom: 16px; }
+.name-control label { display: block; margin-bottom: 8px; color: var(--muted); font-size: 14px; }
+.name-fields { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; }
+.name-fields input {
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #1a2025;
+  color: inherit;
+}
+.name-fields button { min-height: 44px; }
 .speed-control { min-width: 0; margin: 0; padding: 0; border: 0; }
 .speed-control legend { margin-bottom: 8px; padding: 0; font-size: 14px; color: var(--muted); }
 .speed-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }

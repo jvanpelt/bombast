@@ -17,6 +17,7 @@ Home: Bombast! brand, Single Player, Play with Friends, Pass & Play. Later My Ga
 - Pass & Play: shared device hands off privately, commits revealed only when all have chosen. Need privacy handoff UI and no accidental disclosure. Distinct mode, not sequential revealed moves.
 - Results: winner, eliminated players and replay/rematch/home as later design. Async saved games retain pending phase and choices and can notify player when required.
 - The phase tabs sit at the top of the game screen. Menu opens a full-screen dialog with Save current game above Preferences, Home, Round history, and Developer mode in solo playtest builds. The browser remembers Game speed. Fast is the default. The initial timing scales for Slow, Medium, Fast, and Super are 1.6×, 1.25×, 1×, and 0.65× the Fast timings. The menu is available between playback sequences, and a speed change applies to the next sequence.
+- Set Player name in Menu → Preferences. The browser remembers the solo name for future solo games. In Pass & play, the current player can set their name for that match. A blank name restores that player's default.
 
 ## Planning and phase indicator
 - Player sees available moves; tap destination to preview, commit explicitly. Others see ready/waiting only, never pending coordinates. No reveal until all eligible commits. Live timer likely 15–30 seconds rather than tabletop five, configurable or untimed was suggested; exact timeout behavior open. Countdown can share indicator space. Don't implement a silent timeout reveal without fallback rule.
