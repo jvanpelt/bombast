@@ -8,7 +8,7 @@ const phaseColors = ['health','portal','shield','bomb','mine'].map(id => CARDS[i
 const cube = player => `<span class="piece" aria-hidden="true" style="--player:${player.color}"><i></i><b></b><em></em></span>`;
 const choiceCards = {portal:'portal', control:'control'};
 const pipCells = [[], [5], [1,9], [1,5,9], [1,3,7,9], [1,3,5,7,9], [1,3,4,6,7,9]];
-const rollingFaces = [2,6,1,4];
+const rollingFaces = [2,6,1,4,3,5,4];
 
 function boardFace(id, occupied) {
   return id && id !== 'blank' ? `<span class="symbol ${occupied ? 'occupied' : ''}">${icon(id)}</span>` : '';
@@ -29,8 +29,9 @@ function boardDie(player, die, duration) {
     die.tied && 'is-tied', die.reference && 'is-reference', die.held && 'is-held'].filter(Boolean).join(' ');
   const faces = rolling ? rollingFaces.map((_, step) =>
     dieFace(rollingFaces[(step + player.id) % rollingFaces.length], step)).join('') : dieFace(die.value);
+  const timing = rolling ? `;--roll-duration:${duration}ms;--face-count:${rollingFaces.length}` : '';
   return `<span class="${classes}" data-die-value="${die.value ?? 'rolling'}" aria-hidden="true"
-    style="--player:${player.color}${rolling ? `;--roll-duration:${duration}ms` : ''}">${faces}${rolling ? '<b class="die-pending">?</b>' : ''}</span>`;
+    style="--player:${player.color}${timing}">${faces}${rolling ? '<b class="die-pending">?</b>' : ''}</span>`;
 }
 
 function liftedPiece(piece, id, reveal) {

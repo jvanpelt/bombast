@@ -4,6 +4,7 @@ import {animateBeat} from './effects.js';
 import {buildPlayback} from './playback.js';
 import {coordinates} from './game-log.js';
 import {localView, nextActor, playLocal, startLocal} from './local-game.js';
+import {GAME_SPEEDS, loadGameSpeed, saveGameSpeed} from './preferences.js';
 import {resumeLocal, saveLocal} from './storage.js';
 
 const TEST_BUILD = import.meta.env?.MODE !== 'production';
@@ -18,12 +19,45 @@ class BombastApp extends HTMLElement {
   playback = null;
 
   connectedCallback() {
-    this.innerHTML = '<div class="screen"></div><div class="sr-only" role="status" aria-atomic="true"></div>';
+    this.gameSpeed = loadGameSpeed();
+    this.innerHTML = `<div class="screen"></div><div class="sr-only" role="status" aria-atomic="true"></div>
+      <dialog id="game-menu" class="game-menu" aria-labelledby="game-menu-title">
+        <div class="game-menu-content">
+          <header class="game-menu-heading">
+            <h1 id="game-menu-title">Menu</h1>
+            <button type="button" data-action="close-menu" autofocus>Back to game</button>
+          </header>
+          <section class="game-preferences" aria-labelledby="game-preferences-title">
+            <h2 id="game-preferences-title">Preferences</h2>
+            <fieldset class="speed-control">
+              <legend>Game speed</legend>
+              <div class="speed-options">${Object.keys(GAME_SPEEDS).map(speed => `<label>
+                <input class="sr-only" type="radio" name="game-speed" value="${speed}" ${speed === this.gameSpeed ? 'checked' : ''}>
+                <span>${speed[0].toUpperCase() + speed.slice(1)}</span>
+              </label>`).join('')}</div>
+            </fieldset>
+          </section>
+          <button type="button" data-action="save">Save</button>
+          <p class="menu-feedback" role="status"></p>
+        </div>
+      </dialog>`;
     this.screen = this.querySelector('.screen');
     this.live = this.querySelector('[role="status"]');
+    this.gameMenu = this.querySelector('#game-menu');
+    this.menuFeedback = this.gameMenu.querySelector('.menu-feedback');
+    this.gameMenu.addEventListener('close', () => this.focusAfter(null, '[data-action="menu"]'));
     this.home();
     this.addEventListener('click', event => this.clicked(event));
-    this.addEventListener('change', event => this.developer?.change(event, this));
+    this.addEventListener('change', event => {
+      if (event.target.name === 'game-speed') {
+        this.gameSpeed = event.target.value;
+        this.menuFeedback.textContent = '';
+        try { saveGameSpeed(this.gameSpeed); }
+        catch { this.menuFeedback.textContent = 'This browser could not remember your game speed.'; }
+      } else {
+        this.developer?.change(event, this);
+      }
+    });
     if (TEST_BUILD) {
       import('./dev-tools.js').then(({DeveloperTools}) => {
         this.developer = new DeveloperTools();
@@ -38,6 +72,7 @@ class BombastApp extends HTMLElement {
 
   home() {
     this.stopPlayback();
+    this.gameMenu.close();
     this.generation++;
     this.game = null;
     this.handoff = false;
@@ -61,8 +96,13 @@ class BombastApp extends HTMLElement {
     return this.game.mode === 'solo' && this.developer?.open;
   }
 
+  get timeScale() {
+    return GAME_SPEEDS[this.gameSpeed];
+  }
+
   load(game, message = '') {
     this.stopPlayback();
+    this.gameMenu.close();
     this.generation++;
     this.game = game;
     this.handoff = game.mode === 'pass' && game.state.stage !== 'ended';
@@ -162,7 +202,7 @@ class BombastApp extends HTMLElement {
     if (watching) label = 'Watch next round';
     if (ended) label = 'Rematch';
     if (frame) label = 'Resolving round…';
-    this.screen.innerHTML = `<main class="game">
+    this.screen.innerHTML = `<main class="game" style="--time-scale:${this.timeScale}">
       <header>${homeButton}<strong>BOMBAST!</strong>${!frame && this.game.mode === 'solo' && this.developer
         ? `<button data-action="dev" aria-pressed="${Boolean(editing)}">DEV</button>` : '<span></span>'}</header>
       <div class="round"><b>Round ${view.round}</b><span>${stage}</span></div>
@@ -173,7 +213,7 @@ class BombastApp extends HTMLElement {
       <div class="panels bottom"></div>
       <div class="actions"><button class="primary" data-action="${ended ? 'rematch' : 'play'}"
         ${!frame && (ended || watching || view.legal.includes(this.selected)) ? '' : 'disabled'}>${label}</button>
-        <button data-action="save" ${frame ? 'disabled' : ''}>Save</button></div>
+        <button data-action="menu" aria-haspopup="dialog" aria-controls="game-menu" ${frame ? 'disabled' : ''}>Menu</button></div>
       ${frame ? '' : this.history(logOpen)}${editing ? this.developer.markup(this.game) : ''}
     </main>`;
     this.screen.querySelector('bombast-phase-indicator').draw(phase);
@@ -246,9 +286,18 @@ class BombastApp extends HTMLElement {
       this.message = '';
       this.render();
       this.screen.querySelector('[data-cell]:not(:disabled)')?.focus({preventScroll:true});
+    } else if (action === 'menu') {
+      this.menuFeedback.textContent = '';
+      this.gameMenu.showModal();
+    } else if (action === 'close-menu') {
+      this.gameMenu.close();
     } else if (action === 'save') {
       const saving = this.game;
-      if (await this.persist() && saving === this.game) this.notice('Game saved.');
+      this.menuFeedback.textContent = 'Saving…';
+      const saved = await this.persist();
+      if (saving === this.game && this.gameMenu.open) {
+        this.menuFeedback.textContent = saved ? 'Game saved.' : 'This browser could not save the game.';
+      }
     } else if (action === 'dev' && this.developer) {
       this.developer.open = !this.developer.open;
       this.render();
@@ -268,7 +317,7 @@ class BombastApp extends HTMLElement {
       const previousActor = this.viewer;
       const before = localView(this.game, previousActor);
       const {game, events} = playLocal(this.game, this.selected);
-      const frames = buildPlayback(before, localView(game, null), events);
+      const frames = buildPlayback(before, localView(game, null), events, this.timeScale);
       this.game = game;
       this.handoff = game.mode === 'pass' && game.state.stage !== 'ended' &&
         (this.viewer !== previousActor || game.state.round !== before.round);
@@ -313,15 +362,15 @@ class BombastApp extends HTMLElement {
       playback.index++;
       this.presentFrame();
     }, frame.duration);
-    animateBeat(this.querySelector('.board-wrap'), frame);
+    animateBeat(this.querySelector('.board-wrap'), frame, this.timeScale);
   }
 
   previewMissile(from, to) {
     this.notice('Missile effect preview.');
     const board = this.querySelector('.board-wrap');
-    animateBeat(board, {kind:'effect', card:'missile', focus:[from], affected:[to], area:[]});
+    animateBeat(board, {kind:'effect', card:'missile', focus:[from], affected:[to], area:[]}, this.timeScale);
     const overlay = board.querySelector('.fx');
-    setTimeout(() => overlay.replaceChildren(), 900);
+    setTimeout(() => overlay.replaceChildren(), 900 * this.timeScale);
   }
 }
 

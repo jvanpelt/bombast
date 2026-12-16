@@ -16,6 +16,7 @@ Home: Bombast! brand, Single Player, Play with Friends, Pass & Play. Later My Ga
 - Friends: live 2–4 or async 2 only. Select count/mode, planning timer if applicable, invite by shareable link initially (messaging/email), later in-app friends/invite list. Host sees readiness; no public room browser. Private session exists server-side but isn't a lobby UI. Accept/decline invitation and resume saved game. Eventual Quick Match could automatically assemble random players; deferred.
 - Pass & Play: shared device hands off privately, commits revealed only when all have chosen. Need privacy handoff UI and no accidental disclosure. Distinct mode, not sequential revealed moves.
 - Results: winner, eliminated players and replay/rematch/home as later design. Async saved games retain pending phase and choices and can notify player when required.
+- The in-game Menu opens a full-screen panel with Save and a locally remembered Game speed preference. Fast is the default. The initial timing scales for Slow, Medium, Fast, and Super are 1.6×, 1.25×, 1×, and 0.65× the Fast timings. The menu is available between playback sequences, and a speed change applies to the next sequence.
 
 ## Planning and phase indicator
 - Player sees available moves; tap destination to preview, commit explicitly. Others see ready/waiting only, never pending coordinates. No reveal until all eligible commits. Live timer likely 15–30 seconds rather than tabletop five, configurable or untimed was suggested; exact timeout behavior open. Countdown can share indicator space. Don't implement a silent timeout reveal without fallback rule.
@@ -24,7 +25,7 @@ Home: Bombast! brand, Single Player, Play with Friends, Pass & Play. Later My Ga
 - During a roll, each rolling cube becomes a matching-color die on its board square. The dice tumble in place, then hold their faces. An outline marks the deciding roll or the opponents whose parity matches the Cluster Bomb attacker. Tied dice reroll while the other faces hold. With reduced motion, a question mark appears until the die settles.
 
 ## Animations
-CSS, SVG and native Web Animations API (WAAPI) preferred. Canvas particles or GSAP optional only if justified. Layering: base cards, player cubes, non-intercepting effects overlay, feedback (dice, damage, announcements). Geometry based on responsive tile centers. Engine events are authority; UI consumes event queue, animations cannot change HP/dice/order. Reduced motion retains announcements and timing with static cues. Replay and speed settings are deferred. Design effects for small screens and avoid blocking long sequences; timing examples provisional.
+CSS, SVG and native Web Animations API (WAAPI) preferred. Canvas particles or GSAP optional only if justified. Layering: base cards, player cubes, non-intercepting effects overlay, feedback (dice, damage, announcements). Geometry based on responsive tile centers. Engine events determine HP, dice, and order. Game speed scales playback and board animations. Reduced motion retains announcements and timing with static cues. Replay is deferred. Design effects for small screens and avoid blocking long sequences. Timing examples are provisional.
 
 | Event | Visual direction |
 |---|---|

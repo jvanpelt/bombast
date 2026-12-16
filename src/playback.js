@@ -12,7 +12,7 @@ const areaDescriptions = {
 };
 
 const timing = {
-  phase: 550, reveal: 940, move: 730, stay: 480, roll: 540, diceResult: 960, card: 930, blank: 600,
+  phase: 550, reveal: 940, move: 730, stay: 480, roll: 700, diceResult: 960, card: 930, blank: 600,
   placement: 900, consume: 800, attack: 710, missile: 900, result: 1080, travel: 980, refill: 650,
 };
 
@@ -75,7 +75,7 @@ function affectedCells(events, players) {
 }
 
 // Project the resolved events into temporary board views for display.
-export function buildPlayback(before, after, events) {
+export function buildPlayback(before, after, events, timeScale = 1) {
   const display = {
     board: [...before.board],
     players: structuredClone(before.players),
@@ -91,6 +91,7 @@ export function buildPlayback(before, after, events) {
   function frame(cue) {
     frames.push({
       ...cue,
+      duration: cue.duration * timeScale,
       view: {
         round: before.round, stage: 'playback', ready: [], winner: null, choice: null, legal: [],
         board: [...display.board], players: structuredClone(display.players),

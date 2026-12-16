@@ -30,6 +30,54 @@ fieldset.dev-grid{min-width:0;border:0;padding:0;margin:0 0 10px}
 
 .game { --tile-gap: 3px; }
 
+body:has(.game-menu[open]) { overflow: hidden; }
+.game-menu {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #1a2025;
+  color: inherit;
+}
+.game-menu-content {
+  display: grid;
+  gap: 20px;
+  max-width: 520px;
+  margin: auto;
+  padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.game-menu-heading { margin: 0; }
+.game-menu-heading h1 { margin: 0; font-size: 32px; line-height: 1.1; letter-spacing: -.04em; }
+.game-menu-heading button { min-height: 44px; font-size: 14px; padding-inline: 12px; }
+.game-preferences { padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: #242c31; }
+.game-preferences h2 { margin: 0 0 14px; font-size: 17px; }
+.speed-control { min-width: 0; margin: 0; padding: 0; border: 0; }
+.speed-control legend { margin-bottom: 8px; padding: 0; font-size: 14px; color: var(--muted); }
+.speed-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.speed-options label { position: relative; cursor: pointer; }
+.speed-options span {
+  display: grid;
+  min-height: 44px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #2c353b;
+  font-size: 13px;
+  font-weight: 700;
+}
+.speed-options input:checked + span { border-color: var(--accent); background: var(--accent); color: #171b1e; }
+.speed-options input:focus-visible + span { outline: 2px solid #fff; outline-offset: 2px; }
+.game-menu [data-action="save"] { min-height: 44px; text-align: left; font-weight: 700; }
+.menu-feedback { margin: -10px 0 0; color: var(--muted); font-size: 14px; }
+
 .status {
   block-size: 69px;
   margin-bottom: 6px;
@@ -149,11 +197,11 @@ bombast-player-panel.acting-player {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .card-reveal .played-card { animation: show-card 530ms ease-out both; }
-  .turn-focus.lift-reveal { animation: lift-turn 420ms ease-out both; }
-  .board-die.is-rolling { animation: tumble-die var(--roll-duration) ease-in-out both; }
+  .card-reveal .played-card { animation: show-card calc(530ms * var(--time-scale)) ease-out both; }
+  .turn-focus.lift-reveal { animation: lift-turn calc(420ms * var(--time-scale)) ease-out both; }
+  .board-die.is-rolling { animation: tumble-die calc(var(--roll-duration) / 2) ease-in-out 2 both; }
   .is-rolling .board-die-face {
-    --roll-step: calc(var(--roll-duration) / 4);
+    --roll-step: calc(var(--roll-duration) / var(--face-count));
     animation: show-die-face var(--roll-step) step-end calc(var(--face-step) * var(--roll-step)) forwards;
   }
   .is-rolling .board-die-face:last-of-type { --face-end: 1; }
@@ -246,10 +294,10 @@ bombast-player-panel.acting-player {
 .effect-shot.transfer-trail { background: #ddffc6; box-shadow: 0 0 8px 2px #9ade77; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .laser-beam.horizontal { animation: laser-across 460ms ease-out both; }
-  .laser-beam.vertical { animation: laser-down 460ms ease-out both; }
-  .blast-field { animation: expand-field 530ms ease-out both; }
-  .effect-ring.damage, .effect-ring.healing, .effect-ring.shielded { animation: mark-impact 580ms ease-out both; }
+  .laser-beam.horizontal { animation: laser-across calc(460ms * var(--time-scale)) ease-out both; }
+  .laser-beam.vertical { animation: laser-down calc(460ms * var(--time-scale)) ease-out both; }
+  .blast-field { animation: expand-field calc(530ms * var(--time-scale)) ease-out both; }
+  .effect-ring.damage, .effect-ring.healing, .effect-ring.shielded { animation: mark-impact calc(580ms * var(--time-scale)) ease-out both; }
   @keyframes laser-across { from { transform: scaleX(.03); } to { transform: scaleX(1); } }
   @keyframes laser-down { from { transform: scaleY(.03); } to { transform: scaleY(1); } }
   @keyframes expand-field { from { transform: scale(.12); opacity: .45; } to { transform: scale(1); opacity: 1; } }

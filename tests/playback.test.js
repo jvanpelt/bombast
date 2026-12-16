@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {applyAction, newGame, publicView} from '../src/engine.js';
 import {buildPlayback} from '../src/playback.js';
+import {GAME_SPEEDS} from '../src/preferences.js';
 
 function setup(cards, positions, dice = []) {
   const state = newGame({count:positions.length, seed:12});
@@ -110,6 +111,19 @@ test('Cluster Bomb keeps its action cue through the roll and highlights the matc
   assert.deepEqual(settled.dice.filter(die => die.marked).map(die => [die.player, die.value]), [[2,1], [3,5]]);
   assert.deepEqual(settled.view.players.map(player => player.hp), [10, 10, 10, 10]);
   assert.deepEqual(attack.find(frame => frame.kind === 'effect').affected, [42, 48]);
+});
+
+test('game speed scales every playback beat while preserving the events and board views', () => {
+  const state = setup({0:'cluster'}, [0, 6, 42], [2, 4, 5]);
+  const first = commit(state, 0);
+  const second = commit(first.state, 1);
+  const last = commit(second.state, 2);
+  const args = [publicView(second.state), publicView(last.state), last.events];
+  const fastFrames = buildPlayback(...args);
+  for (const timeScale of Object.values(GAME_SPEEDS)) {
+    const frames = buildPlayback(...args, timeScale);
+    assert.deepEqual(frames, fastFrames.map(frame => ({...frame, duration:frame.duration * timeScale})));
+  }
 });
 
 test('plays the Portal reveal before pausing and shows travel only after an exit is chosen', () => {

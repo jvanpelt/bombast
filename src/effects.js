@@ -81,20 +81,20 @@ function drawArea(field, frame, origin) {
   });
 }
 
-function showAttack(field, frame, animate) {
+function showAttack(field, frame, animate, timeScale) {
   const [origin] = frame.focus;
   if (frame.area.length) drawArea(field, frame, origin);
   for (const target of frame.affected) {
     ring(field, target, 'target-ring');
-    if (frame.card === 'missile') trail(field, origin, target, 'weapon-trail', animate, 640);
+    if (frame.card === 'missile') trail(field, origin, target, 'weapon-trail', animate, 640 * timeScale);
     if (frame.card === 'pilfer') {
       trail(field, origin, target, 'pilfer-trail', false);
-      if (frame.transfer) trail(field, target, origin, 'transfer-trail', animate, 510);
+      if (frame.transfer) trail(field, target, origin, 'transfer-trail', animate, 510 * timeScale);
     }
   }
 }
 
-function showMovement(field, frame, animate) {
+function showMovement(field, frame, animate, timeScale) {
   for (const {from, to} of frame.motion ?? []) {
     if (frame.card === 'portal') {
       ring(field, from, 'portal-ring');
@@ -111,11 +111,11 @@ function showMovement(field, frame, animate) {
     const animation = frame.card === 'portal'
       ? [{opacity:0, transform:'scale(.2)'}, {opacity:1, transform:'scale(1.08)'}, {transform:'scale(1)'}]
       : [{transform:`translate(${start.x-end.x}px, ${start.y-end.y}px)`}, {transform:'translate(0, 0)'}];
-    piece.animate(animation, {duration:530, easing:'ease-out'});
+    piece.animate(animation, {duration:530 * timeScale, easing:'ease-out'});
   }
 }
 
-function showResults(field, frame, animate) {
+function showResults(field, frame, animate, timeScale) {
   const signals = new Map();
   for (const event of frame.results ?? []) {
     switch (event.type) {
@@ -136,12 +136,12 @@ function showResults(field, frame, animate) {
     if (tone === 'damage' && animate) {
       field.piece(cell)?.animate([
         {transform:'translateX(0)'}, {transform:'translateX(4px)'}, {transform:'translateX(-3px)'}, {transform:'translateX(0)'},
-      ], {duration:300});
+      ], {duration:300 * timeScale});
     }
   }
 }
 
-export function animateBeat(board, frame) {
+export function animateBeat(board, frame, timeScale = 1) {
   if (!board || !frame) return;
   const animate = Boolean(Element.prototype.animate) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const field = boardGeometry(board);
@@ -149,7 +149,7 @@ export function animateBeat(board, frame) {
     const [cell] = frame.focus;
     label(field, cell, CARDS[frame.card].name, 'card-callout');
   }
-  if (frame.kind === 'effect') showAttack(field, frame, animate);
-  showMovement(field, frame, animate);
-  showResults(field, frame, animate);
+  if (frame.kind === 'effect') showAttack(field, frame, animate, timeScale);
+  showMovement(field, frame, animate, timeScale);
+  showResults(field, frame, animate, timeScale);
 }
