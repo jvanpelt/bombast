@@ -46,7 +46,7 @@ fieldset.dev-grid{min-width:0;border:0;padding:0;margin:0 0 10px}
 .cue-actor .piece { inset: 9%; }
 
 .played-card {
-  grid-column: 2;
+  grid-column: 7;
   display: grid;
   place-items: center;
   aspect-ratio: 1;
@@ -57,21 +57,9 @@ fieldset.dev-grid{min-width:0;border:0;padding:0;margin:0 0 10px}
 
 .played-card img { width: 84%; height: 84%; }
 .cue-copy { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
-.with-card .cue-copy { grid-column: 3 / -1; padding-inline-start: 6px; }
+.with-card .cue-copy { grid-column: 2 / 7; padding-inline: 6px; }
 .with-player .cue-copy { grid-column: 2 / -1; padding-inline-start: 6px; }
 .cue-copy strong { display: block; color: #fff; font-size: clamp(16px, 4.4vw, 22px); font-weight: 900; line-height: 1.12; }
-.round-cue[data-beat="dice"] strong { font-size: 14px; }
-.dice-results { display: flex; flex-wrap: wrap; gap: 3px 4px; margin-top: 3px; }
-.die-result { border-radius: 3px; padding: 1px 4px; border-left: 3px solid var(--player); background: #141b21; }
-.die-result b {
-  display: inline-grid;
-  place-items: center;
-  min-width: 16px;
-  border-radius: 3px;
-  background: #f5efe2;
-  color: #1a2025;
-  font-variant-numeric: tabular-nums;
-}
 .actions .primary:disabled { opacity: .68; }
 .round span { font-weight: 700; }
 .has-active-phase .phase:not(.active) { opacity: .62; }
@@ -109,6 +97,35 @@ bombast-player-panel.acting-player {
 .turn-focus .symbol { opacity: 1; }
 .turn-focus .piece { inset: 14%; }
 
+.board-die {
+  position: absolute;
+  inset: 14%;
+  display: grid;
+  place-items: center;
+  border: 1px solid #151b21;
+  border-radius: 19%;
+  background: var(--player);
+  background: linear-gradient(150deg, var(--player), color-mix(in srgb, var(--player) 72%, #151b21));
+  box-shadow: inset 0 2px 1px #fff6, inset 0 -2px 1px #0004, 0 2px 3px #0009;
+  color: #fff;
+  pointer-events: none;
+}
+.turn-focus .board-die { inset: 18%; }
+.board-die-face {
+  position: absolute;
+  inset: 16%;
+  display: grid;
+  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+  place-items: center;
+}
+.board-die-face i { width: 72%; aspect-ratio: 1; border-radius: 50%; background: #fff; box-shadow: 0 0 1px 1px #211d28a6; }
+.board-die.is-held { opacity: .82; }
+.board-die.is-marked { outline: 2px solid #ffc461; outline-offset: 1px; }
+.board-die.is-tied { outline-style: dashed; }
+.board-die.is-reference { outline: 2px solid #fff; outline-offset: -3px; }
+.board-die.is-rolling .board-die-face { opacity: 0; }
+.die-pending { font-size: clamp(12px, 4vw, 19px); line-height: 1; text-shadow: 0 1px 1px #151b21; }
+
 .tile.revealed-destination { outline: 2px solid #f6b04b; outline-offset: -2px; }
 .tile.playing-cell { outline: 2px solid #f6b04b; outline-offset: -4px; }
 .tile.affected-cell { box-shadow: inset 0 0 0 2px #f6b04b; }
@@ -134,6 +151,13 @@ bombast-player-panel.acting-player {
 @media (prefers-reduced-motion: no-preference) {
   .card-reveal .played-card { animation: show-card 530ms ease-out both; }
   .turn-focus.lift-reveal { animation: lift-turn 420ms ease-out both; }
+  .board-die.is-rolling { animation: tumble-die var(--roll-duration) ease-in-out both; }
+  .is-rolling .board-die-face {
+    --roll-step: calc(var(--roll-duration) / 4);
+    animation: show-die-face var(--roll-step) step-end calc(var(--face-step) * var(--roll-step)) forwards;
+  }
+  .is-rolling .board-die-face:last-of-type { --face-end: 1; }
+  .die-pending { display: none; }
   @keyframes lift-turn {
     from { transform: scale(1); }
     to { transform: scale(var(--turn-scale)); }
@@ -142,13 +166,20 @@ bombast-player-panel.acting-player {
     from { transform: perspective(180px) rotateY(-72deg) scale(.9); opacity: .3; }
     to { transform: perspective(180px) rotateY(0) scale(1); opacity: 1; }
   }
+  @keyframes tumble-die {
+    0%, 100% { transform: perspective(130px); }
+    27% { transform: perspective(130px) rotateX(-43deg) rotateY(32deg) rotateZ(-28deg) scale(.88); }
+    57% { transform: perspective(130px) rotateX(26deg) rotateY(-54deg) rotateZ(36deg) scale(.9); }
+    82% { transform: perspective(130px) rotateX(-22deg) rotateY(21deg) rotateZ(-12deg) scale(.96); }
+  }
+  @keyframes show-die-face {
+    from { opacity: 1; }
+    to { opacity: var(--face-end, 0); }
+  }
 }
 
 @media (max-height: 700px) {
   .status { block-size: 56px; margin-bottom: 4px; }
-  .round-cue[data-beat="dice"] strong { font-size: 12px; }
-  .dice-results { margin-top: 2px; }
-  .die-result { padding-block: 0; font-size: 11px; }
 }
 
 .tile.effect-area { background-image: linear-gradient(#eb833020, #eb833020); }

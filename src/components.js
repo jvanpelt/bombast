@@ -7,22 +7,47 @@ export const escape = value => String(value).replace(/[&<>"']/g, char => entitie
 const phaseColors = ['health','portal','shield','bomb','mine'].map(id => CARDS[id].color);
 const cube = player => `<span class="piece" aria-hidden="true" style="--player:${player.color}"><i></i><b></b><em></em></span>`;
 const choiceCards = {portal:'portal', control:'control'};
+const pipCells = [[], [5], [1,9], [1,5,9], [1,3,7,9], [1,3,5,7,9], [1,3,4,6,7,9]];
+const rollingFaces = [2,6,1,4];
 
 function boardFace(id, occupied) {
   return id && id !== 'blank' ? `<span class="symbol ${occupied ? 'occupied' : ''}">${icon(id)}</span>` : '';
 }
 
-function liftedPiece(player, id, reveal) {
+function dieFace(value, step = 0) {
+  const pips = pipCells[value].map(cell => {
+    const row = Math.floor((cell - 1) / 3) + 1;
+    const column = (cell - 1) % 3 + 1;
+    return `<i style="grid-area:${row}/${column}"></i>`;
+  }).join('');
+  return `<span class="board-die-face" style="--face-step:${step}">${pips}</span>`;
+}
+
+function boardDie(player, die, duration) {
+  const rolling = die.value === null;
+  const classes = ['board-die', rolling && 'is-rolling', die.marked && 'is-marked',
+    die.tied && 'is-tied', die.reference && 'is-reference', die.held && 'is-held'].filter(Boolean).join(' ');
+  const faces = rolling ? rollingFaces.map((_, step) =>
+    dieFace(rollingFaces[(step + player.id) % rollingFaces.length], step)).join('') : dieFace(die.value);
+  return `<span class="${classes}" data-die-value="${die.value ?? 'rolling'}" aria-hidden="true"
+    style="--player:${player.color}${rolling ? `;--roll-duration:${duration}ms` : ''}">${faces}${rolling ? '<b class="die-pending">?</b>' : ''}</span>`;
+}
+
+function liftedPiece(piece, id, reveal) {
   const color = CARDS[id]?.color;
   return `<span class="turn-focus ${color ? 'with-face' : ''} ${reveal ? 'lift-reveal' : ''}" aria-hidden="true"
-    ${color ? `style="--face-color:${color}"` : ''}>${boardFace(id, true)}${cube(player)}</span>`;
+    ${color ? `style="--face-color:${color}"` : ''}>${boardFace(id, true)}${piece}</span>`;
 }
 
 class BombastBoard extends HTMLElement {
   draw(view, selected, viewer, developer, frame) {
     const planner = view.stage === 'planning' ? view.players[viewer] : null;
+    const dice = new Map(frame?.dice?.map(die => [die.player, die]));
     this.innerHTML = view.board.map((id, cell) => {
       const player = view.players.find(player => player.hp && player.pos === cell);
+      const die = player && dice.get(player.id);
+      const piece = die ? boardDie(player, die, frame.duration) : player ? cube(player) : '';
+      const dieLabel = die ? die.value === null ? ', rolling a die' : `, rolled ${die.value}` : '';
       const card = CARDS[id];
       const legal = view.legal.includes(cell);
       const extended = legal && planner && distance(planner.pos, cell) > 1;
@@ -40,10 +65,10 @@ class BombastBoard extends HTMLElement {
         selected === cell && 'selected', view.choice?.from === cell && 'choice-origin'].filter(Boolean).join(' ');
       return `<button class="${classes}" data-cell="${cell}" aria-pressed="${selected === cell}"
         style="--card:${card?.color ?? '#7a7f86'}"
-        aria-label="${coordinates(cell)}, ${card?.name ?? 'Empty'}${player ? ', '+escape(player.name) : ''}${extended ? ', uses Long Jump' : ''}${claimNames.length ? ', chosen by '+escape(claimNames.join(', ')) : ''}"
+        aria-label="${coordinates(cell)}, ${card?.name ?? 'Empty'}${player ? ', '+escape(player.name) : ''}${dieLabel}${extended ? ', uses Long Jump' : ''}${claimNames.length ? ', chosen by '+escape(claimNames.join(', ')) : ''}"
         ${legal || developer ? '' : 'disabled'}>
-        ${acting ? liftedPiece(player, id ?? rememberedCard, frame?.kind === 'card')
-          : boardFace(id, Boolean(player)) + (player ? cube(player) : '')}
+        ${acting ? liftedPiece(piece, id ?? rememberedCard, frame?.kind === 'card')
+          : boardFace(id, Boolean(player)) + piece}
         ${claims.length ? `<span class="move-claims" aria-hidden="true">${claims.map(move =>
           '<i style="--player:'+view.players[move.player].color+'"></i>').join('')}</span>` : ''}
       </button>`;
@@ -56,21 +81,13 @@ export function actionBanner(frame, status) {
   if (frame.kind === 'phase') return '<div class="status" data-beat="phase"></div>';
   const card = CARDS[frame.card];
   const player = frame.view.players[frame.actor];
-  const copy = (frame.kind === 'dice' || frame.kind === 'result') && frame.detail
-    ? frame.detail : frame.statement ?? frame.title;
-  const rolls = frame.rolls?.map(({player, value}) => {
-    const roller = frame.view.players[player];
-    return `<span class="die-result" style="--player:${roller.color}">${escape(roller.name)} <b>${value}</b></span>`;
-  }).join('') ?? '';
+  const copy = frame.statement ?? frame.title;
   const icons = card ? 'with-card' : player ? 'with-player' : '';
   return `<div class="status round-cue ${icons} ${frame.kind === 'card' ? 'card-reveal' : ''}" data-beat="${frame.kind}"
     style="--cue:${card?.color ?? '#f6b04b'}">
     ${player ? `<span class="cue-actor" aria-hidden="true">${cube(player)}</span>` : ''}
+    <div class="cue-copy"><strong>${escape(copy)}</strong></div>
     ${card ? `<span class="played-card" aria-hidden="true">${icon(frame.card)}</span>` : ''}
-    <div class="cue-copy">
-      <strong>${escape(copy)}</strong>
-      ${rolls ? `<span class="dice-results">${rolls}</span>` : ''}
-    </div>
   </div>`;
 }
 

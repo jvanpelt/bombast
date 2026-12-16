@@ -26,10 +26,10 @@ test('the first commit stays private and committed destinations reveal together 
   assert.deepEqual(framesFor(state, first), []);
   const second = commit(first.state, 1, 1);
   const frames = framesFor(first.state, second);
-  assert.deepEqual(frames.slice(0, 4).map(frame => frame.kind), ['reveal', 'dice', 'dice', 'move']);
+  assert.deepEqual(frames.slice(0, 6).map(frame => frame.kind), ['reveal', 'dice', 'dice-result', 'dice', 'dice-result', 'move']);
   assert.deepEqual(frames[0].claims.map(move => move.to), [1, 1]);
   assert.deepEqual(frames[0].view.players.map(player => player.pos), [0, 2]);
-  assert.deepEqual(frames[3].view.players.map(player => player.pos), [0, 1]);
+  assert.deepEqual(frames[5].view.players.map(player => player.pos), [0, 1]);
   assert.ok(frames.every(frame => !frame.view.legal.length));
 });
 
@@ -51,9 +51,9 @@ test('reveals the played card, clears its tile until refill, and applies HP in t
   assert.equal(frames.find(frame => frame.kind === 'result' && frame.card === 'health').view.players[0].hp, 10);
   assert.equal(cards[1].view.board[0], null);
   const missile = frames.filter(frame => frame.card === 'missile');
-  assert.deepEqual(missile.map(frame => frame.kind), ['card', 'dice', 'effect', 'result']);
+  assert.deepEqual(missile.map(frame => frame.kind), ['card', 'dice', 'dice-result', 'effect', 'result']);
   assert.ok(missile.every(frame => frame.cardCell === 6 && frame.view.board[6] === null));
-  assert.equal(missile.find(frame => frame.kind === 'dice').view.players[0].hp, 10);
+  assert.equal(missile.find(frame => frame.kind === 'dice-result').view.players[0].hp, 10);
   assert.equal(cards[2].view.players[0].hp, 9);
   assert.equal(frames.at(-1).kind, 'refill');
   assert.deepEqual(frames.at(-1).view.board, last.state.board);
@@ -68,16 +68,48 @@ test('a phase lights up before its priority dice and before its first card is pl
   const last = commit(second.state, 2);
   const frames = framesFor(second.state, last);
   const priority = frames.find(frame => frame.kind === 'dice');
+  const settled = frames.find(frame => frame.kind === 'dice-result');
   const phaseCues = frames.filter(frame => frame.kind === 'phase');
   const strategy = frames[frames.indexOf(priority) - 1];
   assert.deepEqual(phaseCues.map(frame => frame.view.phase), [0, 2]);
   assert.equal(strategy.title, 'Strategy phase');
   assert.equal(strategy.view.board[6], 'shield');
-  assert.ok(strategy.duration > 0 && strategy.duration < priority.duration);
+  assert.ok(strategy.duration > 0 && strategy.duration < settled.duration);
   assert.equal(priority.title, 'Strategy priority');
   assert.equal(priority.view.phase, 2);
-  assert.deepEqual(priority.rolls, [{player:2,value:2}, {player:1,value:6}]);
+  assert.deepEqual(priority.dice, [{player:2,value:null}, {player:1,value:null}]);
+  assert.deepEqual(settled.dice.map(({player, value, marked}) => [player, value, marked]), [[2,2,false], [1,6,true]]);
   assert.deepEqual(frames.filter(frame => frame.kind === 'card').map(frame => frame.card), ['health','shield','jump']);
+});
+
+test('rerolls only tied cubes while the other dice hold their results', () => {
+  const state = setup({1:'blank'}, [0, 2, 8], [5, 5, 2, 4, 6]);
+  const first = commit(state, 0, 1);
+  const second = commit(first.state, 1, 1);
+  const frames = framesFor(second.state, commit(second.state, 2, 1));
+  const [settled, final] = frames.filter(frame => frame.kind === 'dice-result');
+  const reroll = frames[frames.indexOf(final) - 1];
+  assert.deepEqual(settled.dice.filter(die => die.tied).map(die => die.player), [0, 1]);
+  assert.deepEqual(reroll.dice, [{player:2,value:2,held:true}, {player:0,value:null}, {player:1,value:null}]);
+  assert.deepEqual(final.dice[0], {player:2,value:2,held:true});
+  assert.deepEqual(final.dice.filter(die => die.marked).map(die => [die.player, die.value]), [[1,6]]);
+});
+
+test('Cluster Bomb keeps its action cue through the roll and highlights the matching targets', () => {
+  const state = setup({0:'cluster'}, [0, 6, 42, 48], [3, 4, 1, 5]);
+  const first = commit(state, 0);
+  const second = commit(first.state, 1);
+  const third = commit(second.state, 2);
+  const frames = framesFor(third.state, commit(third.state, 3));
+  const attack = frames.filter(frame => frame.card === 'cluster');
+  const roll = attack.find(frame => frame.kind === 'dice');
+  const settled = attack.find(frame => frame.kind === 'dice-result');
+  assert.ok(attack.every(frame => frame.statement === 'Attacks with Cluster Bomb!' && frame.actor === 0));
+  assert.deepEqual(roll.dice.map(die => die.value), [null, null, null, null]);
+  assert.deepEqual(settled.dice.filter(die => die.reference).map(die => [die.player, die.value]), [[0,3]]);
+  assert.deepEqual(settled.dice.filter(die => die.marked).map(die => [die.player, die.value]), [[2,1], [3,5]]);
+  assert.deepEqual(settled.view.players.map(player => player.hp), [10, 10, 10, 10]);
+  assert.deepEqual(attack.find(frame => frame.kind === 'effect').affected, [42, 48]);
 });
 
 test('plays the Portal reveal before pausing and shows travel only after an exit is chosen', () => {

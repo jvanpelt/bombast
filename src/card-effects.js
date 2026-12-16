@@ -31,7 +31,7 @@ function blocked(state, attacker, target, card, events) {
 function lowestOpponent(state, opponents, player, card, events) {
   const ids = opponents.map(opponent => opponent.id);
   const context = {player: player.id, card};
-  if (ids.length === 1 && card !== 'missile') rollPlayers(state, ids, 'target', events, context);
+  if (ids.length === 1 && card !== 'missile') rollPlayers(state, ids, 'target', events, {...context, marked: ids});
   const victim = rollPriority(state, ids, false, 'target', events, context);
   return state.players[victim];
 }
@@ -84,11 +84,13 @@ function weaponTargets(state, player, opponents, card, events) {
   switch (card) {
     case 'missile': return [lowestOpponent(state, opponents, player, card, events)];
     case 'cluster': {
-      const [attacker, ...rolls] = rollPlayers(
+      const event = rollPlayers(
         state, [player.id, ...opponents.map(opponent => opponent.id)],
         'parity', events, {player: player.id, card},
       );
-      return rolls.filter(roll => roll.value % 2 === attacker.value % 2).map(roll => state.players[roll.player]);
+      const [attacker, ...rolls] = event.rolls;
+      event.marked = rolls.filter(roll => roll.value % 2 === attacker.value % 2).map(roll => roll.player);
+      return event.marked.map(id => state.players[id]);
     }
   }
 }

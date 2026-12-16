@@ -12,7 +12,7 @@ const areaDescriptions = {
 };
 
 const timing = {
-  phase: 550, reveal: 940, move: 730, stay: 480, dice: 1050, card: 930, blank: 600,
+  phase: 550, reveal: 940, move: 730, stay: 480, roll: 540, diceResult: 960, card: 930, blank: 600,
   placement: 900, consume: 800, attack: 710, missile: 900, result: 1080, travel: 980, refill: 650,
 };
 
@@ -83,6 +83,7 @@ export function buildPlayback(before, after, events) {
   };
   const frames = [];
   let visiblePhase = before.phase;
+  let previousDice = [];
   const name = id => display.players[id].name;
   const actor = (id, second, third) => name(id) + ' ' + (name(id) === 'You' ? second : third);
   const apply = event => applyToDisplay(display, event, after.board);
@@ -115,16 +116,37 @@ export function buildPlayback(before, after, events) {
       'displacement-order': 'High roll places first', category: 'High roll acts first',
       target: 'Low roll is targeted', parity: 'Match the attacker’s parity',
     };
-    frame({
-      kind: 'dice', duration: timing.dice,
+    const cue = {
       title: cardCue?.title ?? titles[event.reason],
-      detail: rules[event.reason],
-      rolls: event.rolls, card: cardCue?.card, actor: cardCue?.actor,
+      statement: cardCue?.statement,
+      card: cardCue?.card, actor: cardCue?.actor,
       cardCell: cardCue?.cardCell,
       focus: cardCue?.focus ?? (event.cell === undefined ? [] : [event.cell]),
       phase: event.phase,
-      spoken: `${describeEvent(event, display.players)} ${rules[event.reason]}.`,
+    };
+    const reroll = event.attempt > 1;
+    const rolling = new Set(event.rolls.map(roll => roll.player));
+    const held = reroll ? previousDice.filter(die => !rolling.has(die.player)) : [];
+    const heldDice = held.map(die => ({...die, held: true}));
+    frame({
+      ...cue, kind: 'dice', duration: timing.roll,
+      title: reroll && !cardCue ? 'Rerolling the tie' : cue.title,
+      dice: [...heldDice, ...event.rolls.map(({player}) => ({player, value: null}))],
+      spoken: `${reroll ? 'Rerolling' : 'Rolling'}. ${rules[event.reason]}.`,
     });
+    const marked = new Set(event.marked);
+    frame({
+      ...cue, kind: 'dice-result', duration: timing.diceResult,
+      dice: [
+        ...heldDice,
+        ...event.rolls.map(die => ({
+          ...die, marked: marked.has(die.player), tied: event.reroll && marked.has(die.player),
+          reference: event.reason === 'parity' && die.player === event.player,
+        })),
+      ],
+      spoken: `${describeEvent(event, display.players)} ${event.reroll ? 'Tied players roll again.' : rules[event.reason] + '.'}`,
+    });
+    previousDice = [...held, ...event.rolls];
   }
 
   for (let index = 0; index < events.length; index++) {

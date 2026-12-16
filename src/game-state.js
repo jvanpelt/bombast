@@ -141,16 +141,19 @@ export function refill(state, events) {
 
 export function rollPlayers(state, players, reason, events, context = {}) {
   const rolls = players.map(player => ({player, value: die(state)}));
-  events.push({type: 'dice', reason, rolls, ...context});
-  return rolls;
+  const event = {type: 'dice', reason, rolls, ...context};
+  events.push(event);
+  return event;
 }
 
 export function rollPriority(state, players, high, reason, events, context) {
   let tied = players;
-  while (tied.length > 1) {
-    const rolls = rollPlayers(state, tied, reason, events, context);
-    const extreme = (high ? Math.max : Math.min)(...rolls.map(roll => roll.value));
-    tied = rolls.filter(roll => roll.value === extreme).map(roll => roll.player);
+  for (let attempt = 1; tied.length > 1; attempt++) {
+    const event = rollPlayers(state, tied, reason, events, {...context, attempt});
+    const extreme = (high ? Math.max : Math.min)(...event.rolls.map(roll => roll.value));
+    tied = event.rolls.filter(roll => roll.value === extreme).map(roll => roll.player);
+    event.marked = tied;
+    event.reroll = tied.length > 1;
   }
   return tied[0];
 }
