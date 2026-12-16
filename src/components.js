@@ -16,9 +16,14 @@ class BombastBoard extends HTMLElement {
       const extended = legal && planner && distance(planner.pos, cell) > 1;
       const claims = frame?.claims?.filter(move => move.to === cell) ?? [];
       const claimNames = claims.map(move => view.players[move.player].name);
+      const inArea = frame?.area?.includes(cell);
+      const focused = frame?.focus?.includes(cell);
+      const affected = frame?.affected?.includes(cell);
+      const acting = player && player.id === (frame?.actor ?? view.choice?.player);
       const classes = ['tile', !card && 'empty', legal && 'legal', extended && 'extended',
-        claims.length && 'revealed-destination', frame?.focus?.includes(cell) && 'playing-cell',
-        frame?.affected?.includes(cell) && 'affected-cell',
+        claims.length && 'revealed-destination', focused && 'playing-cell', affected && 'affected-cell',
+        acting && 'acting-tile',
+        inArea && 'effect-area', frame?.kind === 'effect' && !inArea && !focused && !affected && 'outside-effect',
         selected === cell && 'selected', view.choice?.from === cell && 'choice-origin'].filter(Boolean).join(' ');
       return `<button class="${classes}" data-cell="${cell}" aria-pressed="${selected === cell}"
         style="--card:${card?.color ?? '#7a7f86'}"
@@ -52,11 +57,12 @@ export function actionBanner(frame, status) {
 }
 
 class PlayerPanel extends HTMLElement {
-  draw(player, ready, active, winner) {
+  draw(player, ready, active, winner, acting) {
     this.style.setProperty('--player', player.color);
     this.classList.toggle('eliminated', player.hp === 0);
     this.classList.toggle('active-player', active);
-    const status = !player.hp ? 'Eliminated' : winner ? 'Winner' : ready ? 'Ready' : '';
+    this.classList.toggle('acting-player', acting);
+    const status = !player.hp ? 'Eliminated' : winner ? 'Winner' : acting ? 'Acting' : ready ? 'Ready' : '';
     this.innerHTML = `<div class="player-head"><strong><span class="dot"></span>${escape(player.name)}</strong>
       <span>${player.hp}/10</span></div>
       <div class="health" aria-label="${player.hp} health">${Array.from({length:10}, (_, i) =>
@@ -69,6 +75,7 @@ class PlayerPanel extends HTMLElement {
 
 class PhaseIndicator extends HTMLElement {
   draw(active) {
+    this.classList.toggle('has-active-phase', Boolean(PHASES[active]));
     this.innerHTML = PHASES.map((name, index) => `<span class="phase ${index === active ? 'active' : ''}"
       ${index === active ? 'aria-current="step"' : ''} style="--phase:${phaseColors[index]}">${name}</span>`).join('');
   }

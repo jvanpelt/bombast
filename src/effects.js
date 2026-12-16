@@ -1,52 +1,158 @@
-export function animateBeat(board, frame) {
-  if (!board || !frame || !Element.prototype.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const cells = board.querySelectorAll('.tile');
+import {CARDS} from './game-state.js';
+
+function boardGeometry(board) {
   const overlay = board.querySelector('.fx');
+  const cells = board.querySelectorAll('.tile');
   const bounds = overlay.getBoundingClientRect();
-  const center = cell => {
-    const box = cells[cell].getBoundingClientRect();
-    return {x:box.left + box.width / 2 - bounds.left, y:box.top + box.height / 2 - bounds.top};
+  return {
+    overlay, bounds,
+    piece: cell => cells[cell].querySelector('.piece'),
+    tile(cell) {
+      const rect = cells[cell].getBoundingClientRect();
+      const left = rect.left - bounds.left;
+      const top = rect.top - bounds.top;
+      return {left, top, width:rect.width, height:rect.height, x:left + rect.width / 2, y:top + rect.height / 2};
+    },
   };
-  for (const {from: start, to: end} of frame.motion ?? []) {
-    const piece = cells[end].querySelector('.piece');
-    if (!piece) continue;
-    if (frame.card === 'portal') {
-      piece.animate([
-        {opacity:0, transform:'scale(.2)'}, {opacity:1, transform:'scale(1.08)'}, {transform:'scale(1)'},
-      ], {duration:420, easing:'ease-out'});
-    } else {
-      const from = center(start);
-      const to = center(end);
-      piece.animate([
-        {transform:`translate(${from.x - to.x}px, ${from.y - to.y}px)`},
-        {transform:'translate(0, 0)'},
-      ], {duration:360, easing:'ease-out'});
+}
+
+function effect(field, className, styles) {
+  const node = document.createElement('span');
+  node.className = className;
+  Object.assign(node.style, styles);
+  field.overlay.append(node);
+  return node;
+}
+
+function ring(field, cell, tone) {
+  const {x, y, width} = field.tile(cell);
+  effect(field, `effect-ring ${tone}`, {left:x+'px', top:y+'px', width:(width-5)+'px'});
+}
+
+function label(field, cell, text, tone) {
+  const tile = field.tile(cell);
+  const node = effect(field, `effect-value ${tone}`, {});
+  node.textContent = text;
+  const inset = node.offsetWidth / 2 + 2;
+  const x = Math.max(inset, Math.min(field.bounds.width - inset, tile.x));
+  const y = tile.top > 18 ? tile.top : tile.top + tile.height - 3;
+  node.style.left = x+'px';
+  node.style.top = y+'px';
+}
+
+function trail(field, from, to, tone, animate, projectile) {
+  const origin = field.tile(from);
+  const target = field.tile(to);
+  const x = target.x - origin.x;
+  const y = target.y - origin.y;
+  effect(field, `effect-trail ${tone}`, {
+    left:origin.x+'px', top:origin.y+'px', width:Math.hypot(x,y)+'px', transform:`rotate(${Math.atan2(y,x)}rad)`,
+  });
+  if (animate && projectile) {
+    const dot = effect(field, `effect-shot ${tone}`, {left:origin.x+'px', top:origin.y+'px'});
+    dot.animate([
+      {transform:'translate(-50%, -50%)'},
+      {transform:`translate(calc(${x}px - 50%), calc(${y}px - 50%))`},
+    ], {duration:projectile, fill:'forwards', easing:'ease-in'});
+  }
+}
+
+function drawArea(field, frame, origin) {
+  const source = field.tile(origin);
+  if (frame.card === 'laser') {
+    const horizontal = effect(field, 'laser-beam horizontal', {
+      top:source.y+'px', transformOrigin:source.x+'px center',
+    });
+    const vertical = effect(field, 'laser-beam vertical', {
+      left:source.x+'px', transformOrigin:'center '+source.y+'px',
+    });
+    horizontal.style.width = field.bounds.width+'px';
+    vertical.style.height = field.bounds.height+'px';
+    return;
+  }
+  const tiles = frame.area.map(cell => field.tile(cell));
+  const left = Math.min(...tiles.map(tile => tile.left));
+  const top = Math.min(...tiles.map(tile => tile.top));
+  const right = Math.max(...tiles.map(tile => tile.left + tile.width));
+  const bottom = Math.max(...tiles.map(tile => tile.top + tile.height));
+  effect(field, `blast-field blast-${frame.card}`, {
+    left:left+'px', top:top+'px', width:(right-left)+'px', height:(bottom-top)+'px',
+    transformOrigin:`${source.x-left}px ${source.y-top}px`,
+  });
+}
+
+function showAttack(field, frame, animate) {
+  const [origin] = frame.focus;
+  if (frame.area.length) drawArea(field, frame, origin);
+  for (const target of frame.affected) {
+    ring(field, target, 'target-ring');
+    if (frame.card === 'missile') trail(field, origin, target, 'weapon-trail', animate, 410);
+    if (frame.card === 'pilfer') {
+      trail(field, origin, target, 'pilfer-trail', false);
+      if (frame.transfer) trail(field, target, origin, 'transfer-trail', animate, 340);
     }
   }
+}
 
+function showMovement(field, frame, animate) {
+  for (const {from, to} of frame.motion ?? []) {
+    if (frame.card === 'portal') {
+      ring(field, from, 'portal-ring');
+      ring(field, to, 'portal-ring');
+    }
+    if (frame.card === 'control') {
+      trail(field, from, to, 'control-trail', false);
+      ring(field, to, 'control-ring');
+    }
+    const piece = field.piece(to);
+    if (!animate || !piece) continue;
+    const start = field.tile(from);
+    const end = field.tile(to);
+    const animation = frame.card === 'portal'
+      ? [{opacity:0, transform:'scale(.2)'}, {opacity:1, transform:'scale(1.08)'}, {transform:'scale(1)'}]
+      : [{transform:`translate(${start.x-end.x}px, ${start.y-end.y}px)`}, {transform:'translate(0, 0)'}];
+    piece.animate(animation, {duration:380, easing:'ease-out'});
+  }
+}
+
+function showResults(field, frame, animate) {
   const signals = new Map();
   for (const event of frame.results ?? []) {
-    if (!['damage','heal','block'].includes(event.type)) continue;
-    const group = signals.get(event.player) ?? {damage:0, gain:0, blocked:false};
-    if (event.type === 'damage') group.damage += event.amount;
-    if (event.type === 'heal') group.gain += event.amount;
-    if (event.type === 'block') group.blocked = true;
-    signals.set(event.player, group);
+    switch (event.type) {
+      case 'damage': signals.set(event.player, {text:`−${event.amount} HP`, tone:'damage'}); break;
+      case 'heal': signals.set(event.player, {text:`+${event.amount} HP`, tone:'healing'}); break;
+      case 'block': signals.set(event.player, {text:'Blocked', tone:'shielded'}); break;
+      case 'eliminate': signals.get(event.player).text += ' · Out'; break;
+      case 'freeze':
+        if (event.effective) signals.set(event.target, {text:'Frozen', tone:'frozen'});
+        break;
+      case 'disarm': signals.set(event.target, {text:'Disarmed', tone:'frozen'}); break;
+    }
   }
-  for (const [player, signal] of signals) {
-    const {x, y} = center(frame.view.players[player].pos);
-    const label = document.createElement('span');
-    label.className = 'effect-value';
-    label.textContent = [signal.damage && `−${signal.damage}`, signal.gain && `+${signal.gain}`, signal.blocked && 'Blocked']
-      .filter(Boolean).join(' ');
-    label.style.left = x+'px';
-    label.style.top = y+'px';
-    overlay.append(label);
-    label.animate([
-      {transform:'translate(-50%, -30%)', opacity:0},
-      {transform:'translate(-50%, -65%)', opacity:1, offset:.2},
-      {transform:'translate(-50%, -130%)', opacity:1, offset:.8},
-      {transform:'translate(-50%, -150%)', opacity:0},
-    ], {duration:580,delay:frame.card === 'missile' ? 170 : 40,fill:'both',easing:'ease-out'}).finished.then(() => label.remove()).catch(() => {});
+  for (const [player, {text, tone}] of signals) {
+    const cell = frame.view.players[player].pos;
+    ring(field, cell, tone);
+    label(field, cell, text, tone);
+    if (tone === 'damage' && animate) {
+      field.piece(cell)?.animate([
+        {transform:'translateX(0)'}, {transform:'translateX(4px)'}, {transform:'translateX(-3px)'}, {transform:'translateX(0)'},
+      ], {duration:210});
+    }
   }
+}
+
+export function animateBeat(board, frame) {
+  if (!board || !frame) return;
+  const animate = Boolean(Element.prototype.animate) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const field = boardGeometry(board);
+  if (frame.kind === 'card' && frame.card !== 'blank') {
+    const [cell] = frame.focus;
+    label(field, cell, CARDS[frame.card].name, 'card-callout');
+    if (animate) field.piece(cell)?.animate([
+      {transform:'translateY(0)'}, {transform:'translateY(-5px) scale(1.07)'}, {transform:'translateY(0)'},
+    ], {duration:420, easing:'ease-out'});
+  }
+  if (frame.kind === 'effect') showAttack(field, frame, animate);
+  showMovement(field, frame, animate);
+  showResults(field, frame, animate);
 }

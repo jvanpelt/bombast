@@ -89,3 +89,37 @@ test('plays the Portal reveal before pausing and shows travel only after an exit
   assert.equal(after[0].view.board[14], null);
   assert.equal(after.at(-1).kind, 'refill');
 });
+
+test('shows the Laser path and its actual targets before damage or Shield consumption', () => {
+  const state = setup({24:'laser'}, [24, 27, 45, 16]);
+  state.players[1].held = ['shield'];
+  const a = commit(state, 0);
+  const b = commit(a.state, 1);
+  const c = commit(b.state, 2);
+  const last = commit(c.state, 3);
+  const frames = framesFor(c.state, last);
+  const beam = frames.find(frame => frame.kind === 'effect');
+  const hit = frames.find(frame => frame.kind === 'result' && frame.card === 'laser');
+  assert.equal(beam.card, 'laser');
+  assert.equal(beam.area.length, 13);
+  assert.ok(beam.area.includes(21) && beam.area.includes(3));
+  assert.ok(!beam.area.includes(16));
+  assert.deepEqual(beam.affected, [27, 45]);
+  assert.deepEqual(beam.view.players.map(player => player.hp), [10, 10, 10, 10]);
+  assert.deepEqual(beam.view.players[1].held, ['shield']);
+  assert.deepEqual(hit.view.players.map(player => player.hp), [10, 10, 9, 10]);
+  assert.deepEqual(hit.view.players[1].held, []);
+});
+
+test('only shows a Pilfer transfer when the attacker receives health', () => {
+  for (const hp of [9, 10]) {
+    const state = setup({0:'pilfer'}, [0, 48]);
+    state.players[0].hp = hp;
+    const first = commit(state, 0);
+    const frames = framesFor(first.state, commit(first.state, 1));
+    const attack = frames.find(frame => frame.kind === 'effect');
+    assert.deepEqual(attack.affected, [48]);
+    assert.equal(attack.transfer, hp === 9);
+    assert.deepEqual(attack.view.players.map(player => player.hp), [hp, 10]);
+  }
+});

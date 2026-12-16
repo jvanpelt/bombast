@@ -40,6 +40,17 @@ export const distance = (a, b) => Math.max(Math.abs(row(a) - row(b)), Math.abs(c
 export const aligned = (a, b) => row(a) === row(b) || column(a) === column(b);
 export const living = state => state.players.filter(player => player.hp > 0);
 
+export function attackArea(card, cell) {
+  switch (card) {
+    case 'mine': return [cell];
+    case 'grenade': return CELLS.filter(target => distance(cell, target) <= 1);
+    case 'bomb': return CELLS.filter(target => distance(cell, target) <= 2);
+    case 'laser': return CELLS.filter(target => aligned(cell, target));
+    case 'nuke': return CELLS;
+    default: return null;
+  }
+}
+
 export function random(rng) {
   rng.seed = (Math.imul(1664525, rng.seed) + 1013904223) >>> 0;
   return rng.seed / 4294967296;

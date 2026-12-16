@@ -1,4 +1,4 @@
-import {distance} from './engine.js';
+import {PHASES, distance} from './engine.js';
 import {actionBanner, escape} from './components.js';
 import {animateBeat} from './effects.js';
 import {buildPlayback} from './playback.js';
@@ -145,9 +145,15 @@ class BombastApp extends HTMLElement {
 
     const watching = this.game.mode === 'solo' && !view.players[0].hp;
     const ended = view.stage === 'ended';
-    const stage = ended ? 'Game over' : view.stage === 'planning' ? 'Planning' : 'Resolving';
     const phase = editing && this.developer.previewPhase !== null
-      ? this.developer.previewPhase : view.choice?.type === 'portal' ? 1 : view.phase;
+      ? this.developer.previewPhase : view.phase;
+    const acting = frame?.actor ?? view.choice?.player;
+    let stage = 'Resolving';
+    if (ended) stage = 'Game over';
+    else if (view.stage === 'planning') stage = 'Planning';
+    else if (PHASES[phase]) stage = PHASES[phase] + ' phase';
+    else if (frame?.kind === 'refill') stage = 'Refill';
+    else if (frame || view.stage === 'movement') stage = phase === 5 ? 'Blank cards' : 'Movement';
     const instruction = this.instruction(view);
     const status = this.message || instruction;
     const statusMessage = view.choice && status !== instruction ? `${status} ${instruction}` : status;
@@ -178,8 +184,8 @@ class BombastApp extends HTMLElement {
       const panel = document.createElement('bombast-player-panel');
       panel.style.gridColumn = id === 0 || id === 3 ? '1' : '2';
       this.screen.querySelector(id === 0 || id === 2 ? '.top' : '.bottom').append(panel);
-      panel.draw(player, view.stage === 'planning' && view.ready[id], frame ? frame.actor === id : id === viewer && !ended,
-        ended && view.winner === id);
+      panel.draw(player, view.stage === 'planning' && view.ready[id], !frame && id === viewer && !ended,
+        ended && view.winner === id, id === acting);
     }
     const announcement = frame
       ? frame.spoken ?? [frame.title, frame.detail].filter(Boolean).join('. ')
@@ -308,43 +314,14 @@ class BombastApp extends HTMLElement {
       this.presentFrame();
     }, frame.duration);
     animateBeat(this.querySelector('.board-wrap'), frame);
-    const missile = frame.results?.find(event => event.card === 'missile' && ['damage', 'block'].includes(event.type));
-    if (missile) this.animateMissile(frame.view.players[missile.attacker].pos, frame.view.players[missile.player].pos);
   }
 
   previewMissile(from, to) {
     this.notice('Missile effect preview.');
-    this.animateMissile(from, to);
-  }
-
-  animateMissile(from, to) {
-    if (!Element.prototype.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const overlay = this.querySelector('.fx');
-    const bounds = overlay.getBoundingClientRect();
-    const cells = this.querySelectorAll('.tile');
-    const center = cell => {
-      const rect = cells[cell].getBoundingClientRect();
-      return [rect.x + rect.width / 2 - bounds.x, rect.y + rect.height / 2 - bounds.y];
-    };
-    const [x, y] = center(from);
-    const [tx, ty] = center(to);
-    const projectile = document.createElement('span');
-    projectile.className = 'projectile';
-    overlay.append(projectile);
-    projectile.animate([
-      {transform:`translate(${x}px,${y}px)`}, {transform:`translate(${tx}px,${ty}px)`},
-    ], {duration:330, fill:'forwards'}).finished.then(() => {
-      projectile.remove();
-      if (!overlay.isConnected) return;
-      const burst = document.createElement('span');
-      burst.className = 'burst';
-      burst.style.left = tx+'px';
-      burst.style.top = ty+'px';
-      overlay.append(burst);
-      return burst.animate([
-        {transform:'translate(-50%,-50%) scale(.1)', opacity:1}, {transform:'translate(-50%,-50%) scale(2.5)', opacity:0},
-      ], {duration:240}).finished.then(() => burst.remove());
-    }).catch(() => {});
+    const board = this.querySelector('.board-wrap');
+    animateBeat(board, {kind:'effect', card:'missile', focus:[from], affected:[to], area:[]});
+    const overlay = board.querySelector('.fx');
+    setTimeout(() => overlay.replaceChildren(), 630);
   }
 }
 

@@ -1,5 +1,5 @@
 import {
-  CARDS, CELLS, HELD_CARDS, MAX_HEALTH, aligned, clockwiseFrom, consumeHeld, discardCell, discardHeld,
+  CARDS, CELLS, HELD_CARDS, MAX_HEALTH, attackArea, clockwiseFrom, consumeHeld, discardCell, discardHeld,
   distance, living, requestChoice, rollPlayers, rollPriority,
 } from './game-state.js';
 
@@ -79,12 +79,10 @@ function playPilfer(state, player, target, amount, events) {
 }
 
 function weaponTargets(state, player, opponents, card, events) {
+  const area = attackArea(card, player.pos);
+  if (area) return opponents.filter(target => area.includes(target.pos));
   switch (card) {
-    case 'grenade': return opponents.filter(target => distance(player.pos, target.pos) <= 1);
-    case 'bomb': return opponents.filter(target => distance(player.pos, target.pos) <= 2);
-    case 'laser': return opponents.filter(target => aligned(player.pos, target.pos));
     case 'missile': return [lowestOpponent(state, opponents, player, card, events)];
-    case 'nuke': return opponents;
     case 'cluster': {
       const [attacker, ...rolls] = rollPlayers(
         state, [player.id, ...opponents.map(opponent => opponent.id)],

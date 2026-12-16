@@ -1,10 +1,15 @@
-import {CARDS, PHASES} from './game-state.js';
+import {CARDS, PHASES, attackArea} from './game-state.js';
 import {describeEvent} from './game-log.js';
 
 const cardFollowups = new Set([
   'consume', 'dice', 'choice', 'damage', 'heal', 'hold', 'block',
   'eliminate', 'freeze', 'disarm', 'portal-stay', 'control-stay',
 ]);
+
+const areaDescriptions = {
+  grenade: 'One-card blast radius', bomb: 'Two-card blast radius', nuke: 'Board-wide blast',
+  laser: 'The beam crosses its row and column', mine: 'The mine detonates',
+};
 
 function applyToDisplay(display, event, finalBoard) {
   const player = display.players[event.player];
@@ -92,10 +97,15 @@ export function buildPlayback(before, after, events) {
       collision: 'Contested move', fallback: 'Contested return', 'displacement-order': 'Placement priority',
       category: `${PHASES[event.phase] ?? 'Card'} priority`, target: 'Roll for target', parity: 'Roll for matching parity',
     };
+    const rules = {
+      collision: 'High roll keeps the cell', fallback: 'High roll takes the cell',
+      'displacement-order': 'High roll places first', category: 'High roll acts first',
+      target: 'Low roll is targeted', parity: 'Opponents match the attacker’s parity',
+    };
     frame({
       kind: 'dice', duration: 690,
       title: cardCue?.title ?? titles[event.reason],
-      detail: cardCue ? titles[event.reason] : '',
+      detail: rules[event.reason],
       rolls: event.rolls, card: cardCue?.card, actor: cardCue?.actor,
       focus: cardCue?.focus ?? (event.cell === undefined ? [] : [event.cell]),
       phase: cardCue?.phase ?? event.phase,
@@ -147,7 +157,7 @@ export function buildPlayback(before, after, events) {
         const info = CARDS[card];
         const cue = {
           title: card === 'blank' ? `${actor(player, 'land', 'lands')} on Blank` : `${actor(player, 'play', 'plays')} ${info.name}`,
-          card, actor: player, focus: [cell], phase: info.phase < PHASES.length ? info.phase : null,
+          card, actor: player, focus: [cell],
         };
         apply(event);
         frame({kind: 'card', ...cue, duration: card === 'blank' ? 430 : 620});
@@ -157,6 +167,18 @@ export function buildPlayback(before, after, events) {
           index++;
           if (followup.type === 'dice') dice(followup, cue);
           else results.push(followup);
+        }
+        if (info.phase === 3 || card === 'mine') {
+          const impacts = results.filter(result => result.type === 'damage' || result.type === 'block');
+          const area = attackArea(card, cell);
+          if (area || impacts.length) {
+            frame({
+              kind: 'effect', ...cue, duration: card === 'missile' ? 590 : 460,
+              detail: areaDescriptions[card] ?? `Targeting ${impacts.map(impact => name(impact.player)).join(', ')}`,
+              area: area ?? [], affected: affectedCells(impacts, display.players),
+              transfer: card === 'pilfer' && results.some(result => result.type === 'heal'),
+            });
+          }
         }
         results.forEach(apply);
         const audience = results.map(result => resultText(result, display.players)).filter(Boolean);
@@ -177,7 +199,7 @@ export function buildPlayback(before, after, events) {
         const card = event.type === 'portal' ? 'portal' : 'control';
         apply(event);
         frame({
-          kind: 'travel', card, actor: event.player, phase: CARDS[card].phase,
+          kind: 'travel', card, actor: event.player,
           title: card === 'portal' ? `${actor(player, 'take', 'takes')} the portal` : `${actor(event.player, 'move', 'moves')} ${name(player)}`,
           focus: [event.from], affected: [event.to], duration: 710,
           motion: [{player, from: event.from, to: event.to}],
