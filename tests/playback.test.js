@@ -79,11 +79,22 @@ test('a phase lights up before its priority dice and before its first card is pl
   assert.equal(strategy.title, 'Strategy phase');
   assert.equal(strategy.view.board[6], 'shield');
   assert.ok(strategy.duration > 0 && strategy.duration < settled.duration);
-  assert.equal(priority.title, 'Strategy priority');
+  assert.equal(priority.title, 'Strategy roll to go first');
   assert.equal(priority.view.phase, 2);
   assert.deepEqual(priority.dice.map(({player, value}) => [player, value]), [[2,null], [1,null]]);
   assert.deepEqual(settled.dice.map(({player, value, marked}) => [player, value, marked]), [[2,2,false], [1,6,true]]);
   assert.deepEqual(frames.filter(frame => frame.kind === 'card').map(frame => frame.card), ['health','shield','jump']);
+});
+
+test('each phase names its roll for first in playback', () => {
+  const cases = [['health', 'Health'], ['portal', 'Portal'], ['shield', 'Strategy'], ['bomb', 'Weapons'], ['mine', 'Mines']];
+  for (const [card, phase] of cases) {
+    const state = setup({0:card, 48:card}, [0, 48], [2, 6]);
+    const first = commit(state, 0);
+    const frames = framesFor(first.state, commit(first.state, 1));
+    const roll = frames.find(frame => frame.kind === 'dice');
+    assert.equal(roll.title, `${phase} roll to go first`);
+  }
 });
 
 test('rerolls only tied cubes while the other dice hold their results', () => {

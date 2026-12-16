@@ -117,7 +117,7 @@ export function buildPlayback(before, after, events, timeScale = 1, visualRandom
     if (event.reason === 'category') introducePhase(event.phase);
     const titles = {
       collision: 'Contested move', fallback: 'Contested return', 'displacement-order': 'Placement priority',
-      category: `${PHASES[event.phase] ?? 'Card'} priority`, target: 'Roll for target', parity: 'Roll for matching parity',
+      category: `${PHASES[event.phase] ?? 'Cards'} roll to go first`, target: 'Roll for target', parity: 'Roll for matching parity',
     };
     const rules = {
       collision: 'High roll keeps the cell', fallback: 'High roll takes the cell',
