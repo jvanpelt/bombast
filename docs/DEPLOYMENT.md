@@ -6,6 +6,14 @@ Public GitHub repository for early trusted-friend playtesting explicitly approve
 ## Local startup
 Use Node 22.12+ (Vite 7 requirements), `npm install`, `npm test`, `npm run dev`, `npm run build`, `npm run preview`. Keep the checked-in npm lockfile and use `npm ci` in CI. Inspect Git history/remotes before initialization or remote creation; don't overwrite. `vite.config.js` uses relative base for Pages project paths; test asset paths including extracted SVGs. The workflow in `.github/workflows/pages.yml` tests the game and deploys the playtest build on a push to main or manual run. The production build omits developer tools. GitHub Settings → Pages → Source → GitHub Actions. Verify workflow success and actual URL, typically account.github.io/bombast/. Check the GitHub Actions run for the deployed URL.
 
+Test changes on `development` or a feature branch. Merge and push to `main` when ready to update the hosted game.
+
+## iPhone Home Screen
+
+In Safari, open the hosted game and choose **Share → Add to Home Screen**. Turn on **Open as Web App** if shown, then tap **Add**. The manifest requests standalone display. Both the launch URL and icon paths are relative to the site's directory so they work under `/bombast/` and at the root of a domain.
+
+`public/icons/bombast.svg` is the adjustable master extracted from the gray logo card in the Illustrator export. Its viewBox controls the padding around the mark. Export opaque square PNGs at 180 px for `apple-touch-icon.png` and at 192 and 512 px for the web app manifest when changing the artwork.
+
 ## Crawl/index exclusion
 Owner asked to block ALL spiders/crawlers. Implement strongest available cooperative directives for static hosting, be clear about limitations. HTML already includes `noindex, nofollow, noarchive, nosnippet`; ensure every HTML entry has it. `public/robots.txt` has `User-agent: *` and `Disallow: /`. A project site serves it at `/bombast/robots.txt`, which is not the origin-root `/robots.txt` crawlers read. If the account controls root Pages site, coordinate `User-agent: *` / `Disallow: /bombast/` at root; don't inadvertently block unrelated sites. With dedicated custom domain, serve root robots file. Blocking crawl can prevent crawlers from seeing noindex; a disallowed URL may still appear in results. Some bots ignore both. GitHub repository indexing not controlled by site directives. No guarantee of blocking all crawlers or preventing discovery. Actual trusted-friends-only access requires authentication/access-controlled hosting; don't imply current public site private. Avoid sitemaps, public promotion, analytics or external links unnecessary for testing. Test actual served meta and root robots file if available; report limitations.
 
