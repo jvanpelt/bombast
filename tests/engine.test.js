@@ -251,6 +251,27 @@ test('local saves preserve hidden moves and bot randomness is independent of the
   assert.deepEqual(playLocal(snapshot, 48), playLocal(game, 48));
 });
 
+test('bots choose a safe destination or stay when every legal destination is a Mine', () => {
+  const game = startLocal({count:2, seed:42});
+  game.state = scenario([48, 0], {0:'mine', 1:'mine', 7:'mine', 8:'blank'});
+  const escaped = playLocal(game, 48);
+  assert.equal(escaped.events.find(event => event.type === 'reveal').moves[1].to, 8);
+  assert.equal(escaped.game.state.players[1].hp, 10);
+
+  game.state.board[8] = 'mine';
+  const trapped = playLocal(game, 48);
+  assert.equal(trapped.events.find(event => event.type === 'reveal').moves[1].to, 0);
+  assert.equal(trapped.game.state.players[1].hp, 9);
+});
+
+test('a bot can place an opponent on a Mine after winning a contested cell', () => {
+  const state = scenario([1, 0], {2:'mine'}, [1, 6]);
+  const {state:paused} = round(state, [1, 1]);
+  const destination = botDecision(publicView(paused, 1), 1, {seed:42});
+  assert.equal(destination, 2);
+  assert.equal(choose(paused, destination).state.players[0].hp, 9);
+});
+
 test('new solo games draw titles and unique bot names and preserve them in saves', () => {
   const options = {count:4, seed:42};
   const game = startLocal(options);

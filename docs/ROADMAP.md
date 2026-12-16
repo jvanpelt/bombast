@@ -12,7 +12,7 @@ Keep deployable milestones small; maintain docs and tests. No need for all unres
 - Acceptance: complete headless game, deterministic replay, no hidden move leaks, card conservation, legal positions, no HP overflow, no arbitrary tiebreaks.
 
 ## v0.3 — local playable game (current)
-- One human plus 1–3 bots, legal actions including pending choices; easy and tactical policies; difficulty UI as ready. Full play loop, pass & play privacy handoff; local robust versioned saves and results/rematch. User can play entire game without devtools or network.
+- One human plus 1–3 reactive bots that take legal moves and resolve pending choices. Complete play loop with private Pass & play handoffs, versioned saves, results, and rematch. The game runs locally without developer tools or a backend.
 
 The local engine covers card resolution and headless play. The browser supports single player, private Pass & Play, save/resume, results, and rematch. Difficulty selection remains part of refinement. The Pages workflow is prepared for public testing.
 

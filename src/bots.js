@@ -30,8 +30,11 @@ export function botDecision(view, id, rng) {
   const choice = view.choice;
   const target = view.players[choice?.target];
   let best = -Infinity;
-  let selected;
+  let selected = !choice && view.legal.includes(player.pos) ? player.pos : undefined;
   for (const cell of view.legal) {
+    // Keep the random draw per legal tile so filtering Mines preserves the other scores.
+    const noise = random(rng) * 1.8;
+    if (!choice && view.board[cell] === 'mine') continue;
     let score = cardValue(view, player, cell);
     if (!choice) {
       const jumpCost = distance(player.pos, cell) > 1 ? 0.9 : 0;
@@ -43,7 +46,7 @@ export function botDecision(view, id, rng) {
     } else {
       score = -cardValue(view, target, cell);
     }
-    score += random(rng) * 1.8;
+    score += noise;
     if (score > best) {
       selected = cell;
       best = score;
