@@ -303,6 +303,9 @@ bombast-player-panel.acting-player {
 }
 
 .tile.effect-area { background-image: linear-gradient(#eb833020, #eb833020); }
+.board-wrap:has(.blast-bomb, .blast-nuke) .tile.effect-area {
+  background-image: linear-gradient(#db212720, #db212720);
+}
 .tile.outside-effect { filter: saturate(.62) brightness(.81); }
 
 .effect-ring {
@@ -344,7 +347,11 @@ bombast-player-panel.acting-player {
   background: #f29a4826;
 }
 .blast-mine { border-color: #ff9e88; background: #ed635538; }
-.blast-nuke { border-color: #ffdca4; background: #fbbe5735; }
+.blast-bomb, .blast-nuke {
+  border-color: #ff6b72;
+  box-shadow: inset 0 0 14px #ff343466;
+  background: #f1273240;
+}
 
 .effect-trail, .effect-shot { position: absolute; }
 .effect-trail {
