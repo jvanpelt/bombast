@@ -84,5 +84,13 @@ export function playLocal(input, cell) {
 }
 
 export function localView(game, viewer) {
-  return publicView(game.state, viewer);
+  const view = publicView(game.state, viewer);
+  if (view.choice?.type !== 'displace') return view;
+  const {positions, displaced} = game.state.movement;
+  const waiting = new Map(displaced.map(({target, cell}) => [target, cell]));
+  waiting.set(view.choice.target, view.choice.from);
+  for (const player of view.players) {
+    player.pos = positions[player.id] ?? waiting.get(player.id) ?? player.pos;
+  }
+  return view;
 }

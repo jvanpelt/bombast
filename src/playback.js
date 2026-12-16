@@ -84,6 +84,7 @@ export function buildPlayback(before, after, events, timeScale = 1, visualRandom
   const frames = [];
   let visiblePhase = before.phase;
   let previousDice = [];
+  let pendingArrival;
   const name = id => display.players[id].name;
   const actor = (id, second, third) => name(id) + ' ' + (name(id) === 'You' ? second : third);
   const apply = event => applyToDisplay(display, event, after.board);
@@ -104,6 +105,12 @@ export function buildPlayback(before, after, events, timeScale = 1, visualRandom
     if (!PHASES[phase] || phase === visiblePhase) return;
     visiblePhase = phase;
     frame({kind: 'phase', phase, title: `${PHASES[phase]} phase`, duration: timing.phase});
+  }
+
+  function movePieces(destinations) {
+    const moves = destinations.map(({player, to}) => ({type: 'move', player, from: display.players[player].pos, to}));
+    moves.forEach(apply);
+    return moves.some(({from, to}) => from !== to) ? moves : [];
   }
 
   function dice(event, cardCue) {
@@ -167,19 +174,38 @@ export function buildPlayback(before, after, events, timeScale = 1, visualRandom
           kind: 'reveal', title: 'Moves revealed', duration: timing.reveal,
           claims: event.moves, spoken: describeEvent(event, display.players),
         });
+        pendingArrival = event.moves;
         break;
-      case 'dice':
+      case 'dice': {
+        if (event.reason === 'collision' && pendingArrival) {
+          const motion = movePieces(pendingArrival);
+          pendingArrival = null;
+          frame({kind: 'move', title: 'Pieces move', duration: timing.move, motion});
+        }
+        if (event.reason === 'fallback' && event.attempt === 1) {
+          const motion = movePieces(event.rolls.map(({player}) => ({player, to: event.cell})));
+          if (motion.length) frame({kind: 'move', title: 'Contested return', duration: timing.move, motion});
+        }
         dice(event);
         break;
+      }
       case 'move': {
         const moves = [event];
         while (events[index + 1]?.type === 'move') moves.push(events[++index]);
-        moves.forEach(apply);
-        const motion = moves.filter(move => move.from !== move.to);
-        frame({
-          kind: 'move', title: motion.length ? 'Pieces move' : 'Everyone stays',
-          duration: motion.length ? timing.move : timing.stay, motion,
-        });
+        const motion = movePieces(moves);
+        if (motion.length || pendingArrival) {
+          frame({
+            kind: 'move', title: motion.length ? 'Pieces move' : 'Everyone stays',
+            duration: motion.length ? timing.move : timing.stay, motion,
+          });
+        }
+        pendingArrival = null;
+        break;
+      }
+      case 'choice': {
+        if (event.choiceType !== 'displace' || after.choice?.id !== event.id) break;
+        const motion = movePieces(after.players.map(player => ({player: player.id, to: player.pos})));
+        if (motion.length) frame({kind: 'move', title: 'Pieces settle', duration: timing.move, motion});
         break;
       }
       case 'displace':
@@ -187,6 +213,7 @@ export function buildPlayback(before, after, events, timeScale = 1, visualRandom
           kind: 'travel', actor: event.player, title: `${actor(event.player, 'place', 'places')} ${name(event.target)}`,
           statement: `Places ${name(event.target)}`,
           spoken: describeEvent(event, display.players), focus: [event.from], affected: [event.to], duration: timing.placement,
+          motion: movePieces([{player: event.target, to: event.to}]),
         });
         break;
       case 'consume':

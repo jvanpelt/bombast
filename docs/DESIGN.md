@@ -30,7 +30,7 @@ CSS, SVG and native Web Animations API (WAAPI) preferred. Canvas particles or GS
 
 | Event | Visual direction |
 |---|---|
-| Move/reveal | All committed pieces move together, slide or hop to resolved positions; collision dice/feedback makes result clear. |
+| Move/reveal | Reveal all committed destinations together. During a contest, show the cubes sharing the card and rolling side by side before settling on their resolved spaces. Only tied dice reroll. |
 | Missile | Target reticle (~200ms), stylized projectile arcs/trail (~400ms), impact burst/shake (~250ms), floating −1/−2 and HP segment update (~350ms); ~1.2s total illustrative. Shield changes hit effect. |
 | Laser | Red row and column beams with affected opponents visible. |
 | Grenade/Bomb | Expanding red shockwave over the affected cells within radius 1 or 2. |

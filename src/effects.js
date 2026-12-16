@@ -1,5 +1,21 @@
 import {CARDS} from './game-state.js';
 
+function pieceCenter(piece, bounds) {
+  const rect = piece.getBoundingClientRect();
+  return {x: rect.left - bounds.left + rect.width / 2, y: rect.top - bounds.top + rect.height / 2};
+}
+
+export function captureMotionOrigins(board, motion) {
+  const origins = new Map();
+  if (!board || !motion?.length) return origins;
+  const bounds = board.getBoundingClientRect();
+  for (const {player} of motion) {
+    const piece = board.querySelector(`.board-piece[data-player="${player}"]`);
+    if (piece) origins.set(player, pieceCenter(piece, bounds));
+  }
+  return origins;
+}
+
 function boardGeometry(board) {
   const overlay = board.querySelector('.fx');
   const cells = board.querySelectorAll('.tile');
@@ -7,6 +23,7 @@ function boardGeometry(board) {
   return {
     overlay, bounds,
     piece: cell => cells[cell].querySelector('.piece'),
+    playerPiece: (cell, player) => cells[cell].querySelector(`.board-piece[data-player="${player}"]`),
     tile(cell) {
       const rect = cells[cell].getBoundingClientRect();
       const left = rect.left - bounds.left;
@@ -94,8 +111,8 @@ function showAttack(field, frame, animate, timeScale) {
   }
 }
 
-function showMovement(field, frame, animate, timeScale) {
-  for (const {from, to} of frame.motion ?? []) {
+function showMovement(field, frame, animate, timeScale, origins) {
+  for (const {player, from, to} of frame.motion ?? []) {
     if (frame.card === 'portal') {
       ring(field, from, 'portal-ring');
       ring(field, to, 'portal-ring');
@@ -104,10 +121,11 @@ function showMovement(field, frame, animate, timeScale) {
       trail(field, from, to, 'control-trail', false);
       ring(field, to, 'control-ring');
     }
-    const piece = field.piece(to);
+    const piece = field.playerPiece(to, player);
     if (!animate || !piece) continue;
-    const start = field.tile(from);
-    const end = field.tile(to);
+    const start = origins?.get(player) ?? field.tile(from);
+    const end = pieceCenter(piece, field.bounds);
+    if (frame.card !== 'portal' && start.x === end.x && start.y === end.y) continue;
     const animation = frame.card === 'portal'
       ? [{opacity:0, transform:'scale(.2)'}, {opacity:1, transform:'scale(1.08)'}, {transform:'scale(1)'}]
       : [{transform:`translate(${start.x-end.x}px, ${start.y-end.y}px)`}, {transform:'translate(0, 0)'}];
@@ -141,7 +159,7 @@ function showResults(field, frame, animate, timeScale) {
   }
 }
 
-export function animateBeat(board, frame, timeScale = 1) {
+export function animateBeat(board, frame, timeScale = 1, origins) {
   if (!board || !frame) return;
   const animate = Boolean(Element.prototype.animate) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const field = boardGeometry(board);
@@ -150,6 +168,6 @@ export function animateBeat(board, frame, timeScale = 1) {
     label(field, cell, CARDS[frame.card].name, 'card-callout');
   }
   if (frame.kind === 'effect') showAttack(field, frame, animate, timeScale);
-  showMovement(field, frame, animate, timeScale);
+  showMovement(field, frame, animate, timeScale, origins);
   showResults(field, frame, animate, timeScale);
 }

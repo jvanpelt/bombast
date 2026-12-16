@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {applyAction, newGame, publicView} from '../src/engine.js';
+import {localView} from '../src/local-game.js';
 import {buildPlayback} from '../src/playback.js';
 import {GAME_SPEEDS} from '../src/preferences.js';
 
@@ -18,7 +19,7 @@ function commit(state, player, cell = state.players[player].pos) {
 }
 
 function framesFor(before, result, visualRandom = () => 0) {
-  return buildPlayback(publicView(before), publicView(result.state), result.events, 1, visualRandom);
+  return buildPlayback(localView({state:before}), localView({state:result.state}), result.events, 1, visualRandom);
 }
 
 test('the first commit stays private and committed destinations reveal together before pieces move', () => {
@@ -27,10 +28,12 @@ test('the first commit stays private and committed destinations reveal together 
   assert.deepEqual(framesFor(state, first), []);
   const second = commit(first.state, 1, 1);
   const frames = framesFor(first.state, second);
-  assert.deepEqual(frames.slice(0, 6).map(frame => frame.kind), ['reveal', 'dice', 'dice-result', 'dice', 'dice-result', 'move']);
+  assert.deepEqual(frames.slice(0, 7).map(frame => frame.kind), ['reveal', 'move', 'dice', 'dice-result', 'dice', 'dice-result', 'move']);
   assert.deepEqual(frames[0].claims.map(move => move.to), [1, 1]);
   assert.deepEqual(frames[0].view.players.map(player => player.pos), [0, 2]);
-  assert.deepEqual(frames[5].view.players.map(player => player.pos), [0, 1]);
+  for (const frame of frames.slice(1, 6)) assert.deepEqual(frame.view.players.map(player => player.pos), [1, 1]);
+  assert.deepEqual(frames[6].view.players.map(player => player.pos), [0, 1]);
+  assert.equal(frames[6].motion.find(move => move.player === 0).from, 1);
   assert.ok(frames.every(frame => !frame.view.legal.length));
 });
 
@@ -84,17 +87,37 @@ test('a phase lights up before its priority dice and before its first card is pl
 });
 
 test('rerolls only tied cubes while the other dice hold their results', () => {
-  const state = setup({1:'blank'}, [0, 2, 8], [5, 5, 2, 4, 6]);
+  const state = setup({1:'blank'}, [0, 2, 8, 9], [5, 5, 2, 3, 4, 6]);
   const first = commit(state, 0, 1);
   const second = commit(first.state, 1, 1);
-  const randomValues = [.2, .8, .3, .9, .1];
-  const frames = framesFor(second.state, commit(second.state, 2, 1), () => randomValues.shift());
+  const third = commit(second.state, 2, 1);
+  const randomValues = [.2, .8, .3, .4, .9, .1];
+  const frames = framesFor(third.state, commit(third.state, 3, 1), () => randomValues.shift());
   const [settled, final] = frames.filter(frame => frame.kind === 'dice-result');
   const reroll = frames[frames.indexOf(final) - 1];
   assert.deepEqual(settled.dice.filter(die => die.tied).map(die => die.player), [0, 1]);
-  assert.deepEqual(reroll.dice, [{player:2,value:2,held:true}, {player:0,value:null,delay:400}, {player:1,value:null,delay:0}]);
+  assert.deepEqual(reroll.view.players.map(player => player.pos), [1, 1, 1, 1]);
+  assert.deepEqual(reroll.dice, [{player:2,value:2,held:true}, {player:3,value:3,held:true},
+    {player:0,value:null,delay:400}, {player:1,value:null,delay:0}]);
   assert.deepEqual(final.dice[0], {player:2,value:2,held:true});
   assert.deepEqual(final.dice.filter(die => die.marked).map(die => [die.player, die.value]), [[1,6]]);
+});
+
+test('a contested return shares the original cell through the placement choice', () => {
+  const state = setup({}, [0, 2, 7], [1, 6, 1, 6]);
+  const first = commit(state, 0, 1);
+  const second = commit(first.state, 1, 1);
+  const paused = commit(second.state, 2, 0);
+  const frames = framesFor(second.state, paused);
+  const fallback = frames.find(frame => frame.kind === 'dice' && frame.title === 'Contested return');
+  assert.deepEqual(fallback.view.players.map(player => player.pos), [0, 1, 0]);
+  assert.deepEqual(localView({state:paused.state}, 2).players.map(player => player.pos), [0, 1, 0]);
+  assert.deepEqual(publicView(paused.state).players.map(player => player.pos), [0, 2, 7]);
+
+  const placed = applyAction(paused.state, {type:'choose', player:2, round:1, choice:paused.state.choice.id, cell:8});
+  const [placement] = framesFor(paused.state, placed);
+  assert.deepEqual(placement.view.players.map(player => player.pos), [8, 1, 0]);
+  assert.deepEqual(placement.motion.map(({player, from, to}) => [player, from, to]), [[0,0,8]]);
 });
 
 test('Cluster Bomb staggers its dice, reveals them together, and highlights the matching targets', () => {

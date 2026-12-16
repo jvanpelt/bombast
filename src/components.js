@@ -61,10 +61,18 @@ class BombastBoard extends HTMLElement {
     const damaged = new Set(frame?.results?.filter(event => event.type === 'damage')
       .map(event => view.players[event.player].pos));
     this.innerHTML = view.board.map((id, cell) => {
-      const player = view.players.find(player => player.hp && player.pos === cell);
-      const die = player && dice.get(player.id);
-      const piece = die ? boardDie(player, die, frame.duration) : player ? cube(player) : '';
-      const dieLabel = die ? die.value === null ? ', rolling a die' : `, rolled ${die.value}` : '';
+      const players = view.players.filter(player => player.hp && player.pos === cell);
+      const shared = players.length > 1;
+      const pieces = players.map(player => {
+        const die = dice.get(player.id);
+        const piece = die ? boardDie(player, die, frame.duration) : cube(player);
+        return `<span class="board-piece" data-player="${player.id}" aria-hidden="true">${piece}</span>`;
+      }).join('');
+      const occupants = players.map(player => {
+        const die = dice.get(player.id);
+        const label = die ? die.value === null ? ', rolling a die' : `, rolled ${die.value}` : '';
+        return escape(player.name) + label;
+      });
       const card = CARDS[id];
       const legal = view.legal.includes(cell);
       const extended = legal && planner && distance(planner.pos, cell) > 1;
@@ -74,19 +82,19 @@ class BombastBoard extends HTMLElement {
       const focused = frame?.focus?.includes(cell);
       const affected = frame?.affected?.includes(cell);
       const damage = damaged.has(cell) || (affected && frame?.kind === 'effect');
-      const acting = player && player.id === (frame?.actor ?? view.choice?.player);
+      const acting = players.length === 1 && players[0].id === (frame?.actor ?? view.choice?.player);
       const rememberedCard = frame?.cardCell === cell ? frame.card : choiceCards[view.choice?.type];
       const classes = ['tile', !card && 'empty', legal && 'legal', extended && 'extended',
         claims.length && 'revealed-destination', focused && 'playing-cell', affected && 'affected-cell', damage && 'damage-cell',
-        acting && 'acting-tile',
+        acting && 'acting-tile', shared && 'shared-tile',
         inArea && 'effect-area', frame?.kind === 'effect' && !inArea && !focused && !affected && !acting && 'outside-effect',
         selected === cell && 'selected', view.choice?.from === cell && 'choice-origin'].filter(Boolean).join(' ');
       return `<button class="${classes}" data-cell="${cell}" aria-pressed="${selected === cell}"
         style="--card:${card?.color ?? '#7a7f86'}"
-        aria-label="${coordinates(cell)}, ${card?.name ?? 'Empty'}${player ? ', '+escape(player.name) : ''}${dieLabel}${extended ? ', uses Long Jump' : ''}${claimNames.length ? ', chosen by '+escape(claimNames.join(', ')) : ''}"
+        aria-label="${coordinates(cell)}, ${card?.name ?? 'Empty'}${occupants.length ? ', '+occupants.join('; ') : ''}${extended ? ', uses Long Jump' : ''}${claimNames.length ? ', chosen by '+escape(claimNames.join(', ')) : ''}"
         ${legal || developer ? '' : 'disabled'}>
-        ${acting ? liftedPiece(piece, id ?? rememberedCard, frame?.kind === 'card')
-          : boardFace(id, Boolean(player)) + piece}
+        ${acting ? liftedPiece(pieces, id ?? rememberedCard, frame?.kind === 'card')
+          : boardFace(id, players.length === 1) + (shared ? `<span class="shared-pieces">${pieces}</span>` : pieces)}
         ${claims.length ? `<span class="move-claims" aria-hidden="true">${claims.map(move =>
           '<i style="--player:'+view.players[move.player].color+'"></i>').join('')}</span>` : ''}
       </button>`;

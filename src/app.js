@@ -1,6 +1,6 @@
 import {distance} from './engine.js';
 import {actionBanner, escape, screenDialog} from './components.js';
-import {animateBeat} from './effects.js';
+import {animateBeat, captureMotionOrigins} from './effects.js';
 import {buildPlayback} from './playback.js';
 import {coordinates} from './game-log.js';
 import {localView, nextActor, playLocal, startLocal} from './local-game.js';
@@ -397,13 +397,14 @@ class BombastApp extends HTMLElement {
       }
       return;
     }
+    const origins = captureMotionOrigins(this.querySelector('.board-wrap'), frame.motion);
     this.render();
     playback.timer = setTimeout(() => {
       if (this.playback !== playback) return;
       playback.index++;
       this.presentFrame();
     }, frame.duration);
-    animateBeat(this.querySelector('.board-wrap'), frame, this.timeScale);
+    animateBeat(this.querySelector('.board-wrap'), frame, this.timeScale, origins);
   }
 
 }
