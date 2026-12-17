@@ -102,6 +102,7 @@ class BombastBoard extends HTMLElement {
       });
       const card = CARDS[id];
       const legal = view.legal.includes(cell);
+      const tutorialDestination = view.tutorialDestination === cell;
       const extended = legal && planner && distance(planner.pos, cell) > 1;
       const claims = frame?.claims?.filter(move => move.to === cell) ?? [];
       const claimNames = claims.map(move => view.players[move.player].name);
@@ -112,6 +113,7 @@ class BombastBoard extends HTMLElement {
       const acting = players.length === 1 && players[0].id === (frame?.actor ?? view.choice?.player);
       const rememberedCard = frame?.cardCell === cell ? frame.card : choiceCards[view.choice?.type];
       const classes = ['tile', !card && 'empty', legal && 'legal', extended && 'extended',
+        tutorialDestination && 'tutorial-destination',
         claims.length && 'revealed-destination', focused && 'playing-cell', affected && 'affected-cell', damage && 'damage-cell',
         affected && frame?.kind === 'refill' && 'dealing',
         acting && 'acting-tile', shared && 'shared-tile',

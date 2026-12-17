@@ -8,7 +8,7 @@ import {localView, nextActor, playLocal, startLocal} from './local-game.js';
 import {inviteInput} from './multiplayer-client.js';
 import {GAME_SPEEDS, MAX_PLAYER_NAME_LENGTH, loadGameSpeed, loadPlayerName, saveGameSpeed, savePlayerName} from './preferences.js';
 import {resumeLocal, saveLocal} from './storage.js';
-import {playTutorial, startTutorial, TUTORIAL_DESTINATION} from './tutorial.js';
+import {narrateTutorial, playTutorial, startTutorial, TUTORIAL_DESTINATION} from './tutorial.js';
 
 const TEST_BUILD = import.meta.env?.MODE !== 'production';
 const DEVELOPMENT = import.meta.env.DEV;
@@ -209,11 +209,11 @@ class BombastApp extends HTMLElement {
   currentView() {
     const view = this.match ? this.match.view : localView(this.game, this.viewer);
     if (!this.tutorial) return view;
-    return {...view, legal: view.round === 1 && view.legal.includes(TUTORIAL_DESTINATION) ? [TUTORIAL_DESTINATION] : []};
+    return view.round === 1 ? {...view, tutorialDestination: TUTORIAL_DESTINATION} : {...view, legal: []};
   }
 
   get timeScale() {
-    return GAME_SPEEDS[this.gameSpeed];
+    return this.tutorial ? 1 : GAME_SPEEDS[this.gameSpeed];
   }
 
   load(game, message = '', {tutorial = false} = {}) {
@@ -234,6 +234,10 @@ class BombastApp extends HTMLElement {
   }
 
   resetSelection() {
+    if (this.tutorial) {
+      this.selected = null;
+      return;
+    }
     const view = this.currentView();
     const position = view.players[this.viewer]?.pos;
     this.selected = view.stage === 'planning' && view.legal.includes(position) ? position : null;
@@ -288,9 +292,9 @@ class BombastApp extends HTMLElement {
 
   instruction(view) {
     if (this.tutorial) {
-      if (view.round > 1) return 'Health resolved first, then your Bomb hit Captain Pip. The board refills for the next round.';
-      if (this.selected === TUTORIAL_DESTINATION) return 'Commit your move. Both players’ destinations are revealed together.';
-      return 'The last cube standing wins. Select the highlighted Bomb to try a round.';
+      if (view.round > 1) return 'Red took damage from Blue’s bomb, and Green’s was protected by the shield. To learn more, check the Card Key in the Menu.';
+      if (this.selected === TUTORIAL_DESTINATION) return 'Commit your move, then everyone’s moves reveal together.';
+      return 'Last player standing wins. Move your player one card in any direction, or stay put. For this tutorial choose the Bomb.';
     }
     if (this.match?.playback) {
       const pending = this.match.playback.pending;
@@ -362,12 +366,13 @@ class BombastApp extends HTMLElement {
     if (tutorialDone) label = 'Finish tutorial';
     if (frame) label = 'Resolving round…';
     const action = tutorialDone ? 'home' : ended ? (this.match ? 'home' : 'rematch') : 'play';
+    const destinationReady = view.legal.includes(this.selected) && (!this.tutorial || this.selected === TUTORIAL_DESTINATION);
     const canAct = !frame && (tutorialDone || ended || (!this.sending && !syncingAction && !this.connectionMessage &&
-      (watching || view.legal.includes(this.selected))));
-    this.screen.innerHTML = `<main class="game" style="--time-scale:${this.timeScale}">
+      (watching || destinationReady)));
+    this.screen.innerHTML = `<main class="game${this.tutorial ? ' is-tutorial' : ''}" style="--time-scale:${this.timeScale}">
       <bombast-phase-indicator></bombast-phase-indicator>
       <div class="panels top"></div>
-      ${actionBanner(frame, statusMessage, statusMessage === NEXT_ROUND_MESSAGE)}
+      ${actionBanner(frame, statusMessage, this.tutorial || statusMessage === NEXT_ROUND_MESSAGE)}
       <div class="board-wrap"><bombast-board></bombast-board><div class="fx" aria-hidden="true"></div></div>
       <div class="panels bottom"></div>
       <div class="actions"><button class="primary" data-action="${action}" ${canAct ? '' : 'disabled'}>${label}</button>
@@ -644,7 +649,7 @@ class BombastApp extends HTMLElement {
     }
     if (action === 'tutorial') {
       this.load(startTutorial(), '', {tutorial: true});
-      this.focusAfter(null, '.tile.legal');
+      this.focusAfter(null, '.tile.tutorial-destination');
       return;
     }
     if (MULTIPLAYER && action === 'open-join') {
@@ -753,7 +758,7 @@ class BombastApp extends HTMLElement {
         (game.mode === 'pass' || game.state.players[0].hp) ? NEXT_ROUND_MESSAGE : '';
       this.resetSelection();
       if (!this.tutorial) this.persist();
-      this.beginPlayback(frames);
+      this.beginPlayback(this.tutorial ? narrateTutorial(frames) : frames);
     } catch (error) {
       this.notice(error.message);
     }
