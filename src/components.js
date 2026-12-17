@@ -113,6 +113,7 @@ class BombastBoard extends HTMLElement {
       const rememberedCard = frame?.cardCell === cell ? frame.card : choiceCards[view.choice?.type];
       const classes = ['tile', !card && 'empty', legal && 'legal', extended && 'extended',
         claims.length && 'revealed-destination', focused && 'playing-cell', affected && 'affected-cell', damage && 'damage-cell',
+        affected && frame?.kind === 'refill' && 'dealing',
         acting && 'acting-tile', shared && 'shared-tile',
         inArea && 'effect-area', frame?.kind === 'effect' && !inArea && !focused && !affected && !acting && 'outside-effect',
         selected === cell && 'selected', view.choice?.from === cell && 'choice-origin'].filter(Boolean).join(' ');

@@ -11,6 +11,14 @@
 
 - [ ] Replace the Mode and Total players dropdowns with visible, touch-friendly choices. Make the selected mode and player count clear and keep both controls keyboard accessible.
 
+## Tutorial
+
+- [ ] Build an animated tutorial using the game board, pieces, and cards. Use the tabletop rulebook’s **Example Game Play** section as a starting point for the text and images. The section link is in `docs/LOCAL-SOURCES.md`.
+
+## Board effects
+
+- [ ] Prototype a circular blast that expands from the weapon tile inside a fixed mask shaped like the damage area.
+
 ## Preferences
 
 - [ ] Add Light, Dark, and System appearance options. Follow the device theme by default and remember the player's override across sessions.
@@ -18,3 +26,7 @@
 ## Computer opponents
 
 - [ ] Add AI difficulty levels to single-player setup. Save the selected level with the match and playtest how each level feels. Use the existing reactive bot as the baseline.
+
+## Code quality
+
+- [ ] Review the code for correctness and maintainability. Refactor areas where the review identifies a clear benefit, with tests for any behavior at risk.

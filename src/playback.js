@@ -13,10 +13,11 @@ const areaDescriptions = {
 
 const timing = {
   phase: 550, reveal: 940, move: 730, stay: 480, roll: 700, rollSpread: 500, diceResult: 960, card: 930, blank: 600,
-  placement: 900, consume: 800, attack: 710, missile: 900, result: 1080, travel: 980, refill: 650,
+  placement: 900, consume: 800, attack: 710, missile: 900, result: 1080, travel: 980,
+  deal: 140, dealLimit: 900, dealSettle: 180,
 };
 
-function applyToDisplay(display, event, finalBoard) {
+function applyToDisplay(display, event) {
   const player = display.players[event.player];
   const target = display.players[event.target];
   switch (event.type) {
@@ -43,9 +44,6 @@ function applyToDisplay(display, event, finalBoard) {
     case 'control':
       display.board[event.from] = null;
       target.pos = event.to;
-      break;
-    case 'refill':
-      for (const cell of event.cells) display.board[cell] = finalBoard[cell];
       break;
   }
 }
@@ -87,7 +85,7 @@ export function buildPlayback(before, after, events, timeScale = 1, visualRandom
   let pendingArrival;
   const name = id => display.players[id].name;
   const actor = (id, second, third) => name(id) + ' ' + (name(id) === 'You' ? second : third);
-  const apply = event => applyToDisplay(display, event, after.board);
+  const apply = event => applyToDisplay(display, event);
 
   function frame(cue) {
     frames.push({
@@ -295,12 +293,15 @@ export function buildPlayback(before, after, events, timeScale = 1, visualRandom
           detail: `${CARDS[event.card].name} is discarded`, focus: [display.players[event.player].pos], duration: timing.result,
         });
         break;
-      case 'refill':
-        apply(event);
-        if (event.cells.length) {
-          frame({kind: 'refill', title: 'Board refilled', phase: null, affected: event.cells, duration: timing.refill});
+      case 'refill': {
+        const interval = Math.min(timing.deal, timing.dealLimit / event.cells.length);
+        for (const [index, cell] of event.cells.entries()) {
+          display.board[cell] = after.board[cell];
+          const settle = index === event.cells.length - 1 ? timing.dealSettle : 0;
+          frame({kind: 'refill', title: 'Dealing cards', phase: null, affected: [cell], duration: interval + settle});
         }
         break;
+      }
     }
   }
   return frames;

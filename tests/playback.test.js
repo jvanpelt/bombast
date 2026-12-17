@@ -59,6 +59,14 @@ test('reveals the played card, clears its tile until refill, and applies HP in t
   assert.ok(missile.every(frame => frame.cardCell === 6 && frame.view.board[6] === null));
   assert.equal(missile.find(frame => frame.kind === 'dice-result').view.players[0].hp, 10);
   assert.equal(cards[2].view.players[0].hp, 9);
+  const dealt = frames.filter(frame => frame.kind === 'refill');
+  const refill = last.events.find(event => event.type === 'refill');
+  assert.deepEqual(dealt.map(frame => frame.affected), refill.cells.map(cell => [cell]));
+  const board = [...frames[frames.indexOf(dealt[0]) - 1].view.board];
+  for (const [index, cell] of refill.cells.entries()) {
+    board[cell] = last.state.board[cell];
+    assert.deepEqual(dealt[index].view.board, board);
+  }
   assert.equal(frames.at(-1).kind, 'refill');
   assert.deepEqual(frames.at(-1).view.board, last.state.board);
   assert.deepEqual(frames.at(-1).view.players, last.state.players);
