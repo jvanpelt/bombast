@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {deleteApp, initializeApp} from 'firebase/app';
 import {connectAuthEmulator, initializeAuth, inMemoryPersistence, signInAnonymously} from 'firebase/auth';
 import {
-  connectFirestoreEmulator, doc, getDocFromServer, getFirestore, onSnapshot, setDoc,
+  connectFirestoreEmulator, disableNetwork, doc, getDocFromServer, getFirestore, onSnapshot, setDoc,
 } from 'firebase/firestore';
 import {connectFunctionsEmulator, getFunctions, httpsCallable} from 'firebase/functions';
 
@@ -82,6 +82,13 @@ try {
   assert.ok(observed.publishedAt.toMillis() > 0);
   const hostReveal = await getDocFromServer(updateRef(host.db, host.uid, matchId, final.revision));
   assert.equal(hostReveal.data().publishedAt.toMillis(), observed.publishedAt.toMillis());
+  await disableNetwork(a.db);
+  const after = recovered.revision - 1;
+  const missed = await a.call('updates', {matchId, after});
+  assert.deepEqual(missed.map(update => update.revision), [after + 1, after + 2]);
+  assert.equal(missed[0].ownCommit, corners[1]);
+  assert.equal(missed[1].publishedAt, new Date(observed.publishedAt.toMillis()).toISOString());
+  assert.deepEqual(await outsider.call('updates', {matchId, after}), []);
   assert.deepEqual(observed.playback.pending, [0, 1, 2, 3]);
   const finish = user => user.call('finish-playback', {matchId, revision: final.revision});
   await Promise.all(seats.slice(0, 3).map(finish));
@@ -93,7 +100,7 @@ try {
   assert.equal(offline[0].ownCommit, 0);
   assert.ok(offline[1].events.some(event => event.type === 'reveal'));
   assert.deepEqual(offline[2].view.ready, [false, true, false, false]);
-  console.log('Verified four seats, private Firestore feeds, a shared reveal, and a next-round gate that waits for all four seats.');
+  console.log('Verified four seats, private Firestore feeds, fallback with the listener offline, and synchronized round transitions.');
 } finally {
   await Promise.all(apps.map(deleteApp));
 }

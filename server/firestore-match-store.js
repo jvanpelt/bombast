@@ -30,6 +30,15 @@ export function createFirestoreMatchStore(db, serverTimestamp) {
       return (await privateMatch(id).get()).data();
     },
 
+    async updates(uid, id, after) {
+      const feed = db.collection(`matchFeeds/${uid}/matches/${id}/updates`);
+      const snapshot = await feed.where('revision', '>', after).orderBy('revision').limit(20).get();
+      return snapshot.docs.map(doc => {
+        const {publishedAt, ...update} = doc.data();
+        return publishedAt ? {...update, publishedAt: publishedAt.toDate().toISOString()} : update;
+      });
+    },
+
     async transact(id, update) {
       const ref = privateMatch(id);
       return db.runTransaction(async transaction => {

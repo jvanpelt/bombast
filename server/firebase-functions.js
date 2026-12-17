@@ -20,6 +20,7 @@ export const bombastMatch = onCall({
       case 'create': return await service.create(uid, data.name, data.count, data.syncPlayback);
       case 'join': return await service.join(uid, data.code, data.name, data.syncPlayback);
       case 'read': return await service.read(uid, data.matchId);
+      case 'updates': return await service.updates(uid, data.matchId, data.after);
       case 'submit': return await service.submit(uid, data.matchId, data.command);
       case 'finish-playback': return await service.finishPlayback(uid, data.matchId, data.revision);
       default: throw new HttpsError('invalid-argument', 'Unknown match operation.');

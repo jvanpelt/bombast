@@ -19,6 +19,12 @@ if (emulator) {
 }
 const callMatch = httpsCallable(functions, 'bombastMatch');
 
+function browserRevision(update, transport) {
+  const publishedAt = typeof update.publishedAt === 'string' ? update.publishedAt
+    : update.publishedAt?.toDate().toISOString();
+  return {...update, publishedAt, transport};
+}
+
 export async function openFirebaseMatch(action, input) {
   await auth.authStateReady();
   const user = auth.currentUser ?? (await signInAnonymously(auth)).user;
@@ -38,45 +44,105 @@ export async function openFirebaseMatch(action, input) {
   const catchingUp = seen !== null && seen < latest.revision;
   const match = catchingUp ? (await getDocFromServer(doc(updates, String(seen)))).data() : latest;
   if (!match) throw Error('Could not load multiplayer playback. Try resuming again.');
-  let unsubscribe;
+  let receiveConfirmation = () => {};
+  let closeWatch = () => {};
 
   return {
-    match,
+    match: browserRevision(match, catchingUp ? 'history' : 'request'),
     invite: inviteLink(inviteCode),
     joinCode,
     catchingUp,
     remember() { saved.saveLast(latest, {inviteCode, joinCode}); },
     finish(revision) { saved.finish(latest.id, revision); },
     watch(publish, connectionChanged) {
-      let revision = match.revision;
-      unsubscribe = onSnapshot(query(updates, where('revision', '>', match.revision), orderBy('revision')),
+      let current = match;
+      let knownRevision = latest.revision;
+      let feedUnavailable = false;
+      let closed = false;
+      let checking = false;
+      let timer;
+
+      function needsUpdates() {
+        const {seat, view, playback} = current;
+        return knownRevision > current.revision || feedUnavailable || playback ||
+          (view?.stage === 'planning' && view.ready[seat]) ||
+          (view?.choice && view.choice.player !== seat);
+      }
+
+      function receive(update, transport) {
+        knownRevision = Math.max(knownRevision, update.revision);
+        if (update.revision !== current.revision + 1) return;
+        current = update;
+        publish(browserRevision(update, transport));
+      }
+
+      function schedule(delay = 4000) {
+        clearTimeout(timer);
+        if (!closed && !checking && !document.hidden && needsUpdates()) {
+          timer = setTimeout(checkForUpdates, delay);
+        }
+      }
+
+      async function checkForUpdates() {
+        if (closed || document.hidden || !needsUpdates()) return;
+        checking = true;
+        let more = false;
+        try {
+          const after = current.revision;
+          const {data: revisions} = await callMatch({operation: 'updates', matchId: match.id, after});
+          if (closed) return;
+          for (const update of revisions) receive(update, 'fallback');
+          more = revisions.length === 20 && current.revision > after;
+          connectionChanged('');
+        } catch {
+          // The stream can still reconnect while the next fallback request waits.
+        } finally {
+          checking = false;
+          schedule(more ? 0 : 8000);
+        }
+      }
+
+      receiveConfirmation = update => {
+        receive(update, 'confirmation');
+        schedule(knownRevision > current.revision ? 0 : 4000);
+      };
+      const unsubscribe = onSnapshot(query(updates, where('revision', '>', match.revision), orderBy('revision')),
         {includeMetadataChanges: true}, snapshot => {
+          if (closed) return;
+          feedUnavailable = snapshot.metadata.fromCache;
           if (snapshot.metadata.fromCache) {
             connectionChanged('Connecting to multiplayer…');
-            return;
+          } else {
+            for (const entry of snapshot.docs) receive(entry.data(), 'stream');
+            connectionChanged('');
           }
-          for (const entry of snapshot.docs) {
-            const update = entry.data();
-            if (update.revision <= revision) continue;
-            if (update.revision !== revision + 1) {
-              connectionChanged('Playback history is incomplete. Try resuming again.', 'history-gap');
-              return;
-            }
-            revision = update.revision;
-            publish(update);
-          }
-          connectionChanged('');
-        }, error => connectionChanged(error.message, error.code));
+          schedule();
+        }, error => {
+          if (closed) return;
+          feedUnavailable = true;
+          connectionChanged(error.message, error.code);
+          schedule(0);
+        });
+      const onVisibility = () => schedule(0);
+      document.addEventListener('visibilitychange', onVisibility);
+      schedule();
+      closeWatch = () => {
+        closed = true;
+        clearTimeout(timer);
+        unsubscribe();
+        document.removeEventListener('visibilitychange', onVisibility);
+      };
     },
     async play(view, cell) {
       const {data} = await callMatch({operation: 'submit', matchId: latest.id, command: matchCommand(view, cell)});
+      receiveConfirmation(data);
       return data.revision;
     },
     async acknowledgePlayback(revision) {
       await callMatch({operation: 'finish-playback', matchId: latest.id, revision});
     },
     close() {
-      unsubscribe?.();
+      closeWatch();
     },
   };
 }

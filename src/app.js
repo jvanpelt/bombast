@@ -34,6 +34,7 @@ class BombastApp extends HTMLElement {
   playbackAckTimer = null;
   connectionMessage = '';
   sending = false;
+  acceptedRevision = 0;
   onInviteChange = () => {
     if (this.inviteCode !== null) this.home();
   };
@@ -309,6 +310,8 @@ class BombastApp extends HTMLElement {
     const frame = this.playback?.frames[this.playback.index];
     const view = frame?.view ?? this.currentView();
     const viewer = frame ? null : this.viewer;
+    const committedCell = view.stage === 'planning' ? this.match?.ownCommit : null;
+    const selected = frame ? null : committedCell ?? this.selected;
     const focused = document.activeElement;
     const focusSelector = this.contains(focused) && (
       focused.id && `#${focused.id}` ||
@@ -331,17 +334,20 @@ class BombastApp extends HTMLElement {
     const ended = view.stage === 'ended';
     const acting = frame?.actor ?? view.choice?.player;
     const instruction = this.instruction(view);
-    const status = this.connectionMessage || this.message || instruction;
+    const syncingAction = this.match && this.acceptedRevision > this.match.revision;
+    const status = this.connectionMessage || (syncingAction ? 'Action received. Syncing…' : this.message || instruction);
     const statusMessage = view.choice && status !== instruction ? `${status} ${instruction}` : status;
     let label = 'Commit move';
     if (view.choice) label = 'Confirm choice';
     if (watching) label = 'Watch next round';
     if (this.match && !view.legal.length && !ended) label = 'Waiting…';
+    if (syncingAction) label = 'Waiting…';
     if (this.sending) label = 'Sending…';
     if (ended) label = this.match ? 'Home' : 'Rematch';
     if (frame) label = 'Resolving round…';
     const action = ended ? (this.match ? 'home' : 'rematch') : 'play';
-    const canAct = !frame && (ended || (!this.sending && !this.connectionMessage && (watching || view.legal.includes(this.selected))));
+    const canAct = !frame && (ended || (!this.sending && !syncingAction && !this.connectionMessage &&
+      (watching || view.legal.includes(this.selected))));
     this.screen.innerHTML = `<main class="game" style="--time-scale:${this.timeScale}">
       <bombast-phase-indicator></bombast-phase-indicator>
       <div class="panels top"></div>
@@ -352,7 +358,7 @@ class BombastApp extends HTMLElement {
         ${menuButton(Boolean(frame))}</div>
     </main>`;
     this.screen.querySelector('bombast-phase-indicator').draw(view.phase);
-    this.screen.querySelector('bombast-board').draw(view, frame ? null : this.selected, viewer, false, frame);
+    this.screen.querySelector('bombast-board').draw(view, selected, viewer, false, frame);
     for (const id of [0,2,3,1]) {
       const player = view.players[id];
       if (!player) continue;
@@ -429,6 +435,7 @@ class BombastApp extends HTMLElement {
     this.matchLog = [];
     this.connectionMessage = '';
     this.sending = false;
+    this.acceptedRevision = 0;
   }
 
   renderWaiting() {
@@ -458,7 +465,8 @@ class BombastApp extends HTMLElement {
     this.recordMultiplayer('revision-received', {
       seat: match.seat + 1, revision: match.revision, round: view?.round, stage: view?.stage ?? match.status,
       choice: view?.choice?.type, choiceSeat: view?.choice ? view.choice.player + 1 : undefined,
-      publishedAt: match.publishedAt?.toDate().toISOString(),
+      publishedAt: match.publishedAt,
+      transport: match.transport,
       queuedRevisions: this.matchUpdates.length, playingRevision: this.playback ? this.match.revision : undefined,
       committed: view?.ready, waitingForPlayback: match.playback?.pending.map(seat => seat + 1),
     });
@@ -553,7 +561,8 @@ class BombastApp extends HTMLElement {
 
   async playMultiplayer() {
     const view = this.match.view;
-    if (this.sending || this.connectionMessage || !view.legal.includes(this.selected)) return;
+    if (this.sending || this.acceptedRevision > this.match.revision ||
+        this.connectionMessage || !view.legal.includes(this.selected)) return;
     const connection = this.multiplayer;
     const action = view.choice ? 'choose' : 'commit';
     const revision = this.match.revision;
@@ -563,7 +572,10 @@ class BombastApp extends HTMLElement {
     this.render();
     try {
       const acceptedRevision = await connection.play(view, this.selected);
-      if (this.multiplayer === connection) this.recordMultiplayer('action-accepted', {action, revision, acceptedRevision});
+      if (this.multiplayer === connection) {
+        this.acceptedRevision = acceptedRevision;
+        this.recordMultiplayer('action-accepted', {action, revision, acceptedRevision});
+      }
     } catch (error) {
       if (this.multiplayer === connection) {
         this.recordMultiplayer('action-error', {action, revision, code: error.code ?? error.status ?? 'unknown'});
@@ -583,7 +595,8 @@ class BombastApp extends HTMLElement {
       this.developer.selectCell(Number(cell.dataset.cell), this, cell);
       return;
     }
-    if (cell && (this.game || this.match?.view) && !this.handoff && !this.playback && !this.sending) {
+    if (cell && (this.game || this.match?.view) && !this.handoff && !this.playback && !this.sending &&
+        (!this.match || this.acceptedRevision <= this.match.revision)) {
       const candidate = Number(cell.dataset.cell);
       const view = this.currentView();
       if (view.legal.includes(candidate)) {

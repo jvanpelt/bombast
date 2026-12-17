@@ -137,6 +137,16 @@ export function createMatchService(store, {now = Date.now} = {}) {
       return matchView(id, match, memberSeat(match, uid));
     },
 
+    async updates(uid, id, after) {
+      requireIdentity(uid);
+      requireMatchId(id);
+      if (!Number.isSafeInteger(after) || after < 0) {
+        throw new MatchError('invalid-argument', 'Invalid playback revision.');
+      }
+      // The authenticated UID selects the same private feed used by the browser listener.
+      return store.updates(uid, id, after);
+    },
+
     async finishPlayback(uid, id, revision) {
       requireIdentity(uid);
       requireMatchId(id);
