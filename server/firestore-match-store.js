@@ -1,13 +1,15 @@
 import {matchView} from './match-service.js';
 
-export function createFirestoreMatchStore(db) {
+export function createFirestoreMatchStore(db, serverTimestamp) {
   const privateMatch = id => db.doc(`privateMatches/${id}`);
   const invite = digest => db.doc(`matchInvites/${digest}`);
 
   function publish(transaction, id, match) {
     for (const [seat, {uid}] of match.members.entries()) {
       const revision = db.doc(`matchFeeds/${uid}/matches/${id}/updates/${match.revision}`);
-      transaction.create(revision, matchView(id, match, seat));
+      const snapshot = matchView(id, match, seat);
+      if (serverTimestamp) snapshot.publishedAt = serverTimestamp();
+      transaction.create(revision, snapshot);
     }
   }
 

@@ -101,9 +101,10 @@ export function localMultiplayer() {
           }
           if (method === 'POST') {
             const body = await jsonBody(request);
-            if (route === 'create') return reply(response, 201, await service.create(uid, body.name, body.count));
-            if (route === 'join') return reply(response, 200, await service.join(uid, body.code, body.name));
+            if (route === 'create') return reply(response, 201, await service.create(uid, body.name, body.count, body.syncPlayback));
+            if (route === 'join') return reply(response, 200, await service.join(uid, body.code, body.name, body.syncPlayback));
             if (route === 'submit') return reply(response, 200, await service.submit(uid, id, body));
+            if (route === 'finish-playback') return reply(response, 200, await service.finishPlayback(uid, id, body.revision));
           }
           throw new MatchError('not-found', 'Preview route not found.');
         } catch (error) {

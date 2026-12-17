@@ -55,6 +55,7 @@ export async function openMultiplayerPreview(action, data) {
     response = await request(`read/${previous.id}`, {token});
   } else {
     token ??= await newToken();
+    data = {...data, syncPlayback: true};
     try {
       response = await request(action, {token, data});
     } catch (error) {
@@ -67,7 +68,8 @@ export async function openMultiplayerPreview(action, data) {
   const priorInvite = latest.id === previous.id ? previous : {};
   const inviteCode = latest.inviteCode ?? priorInvite.inviteCode;
   const joinCode = latest.joinCode ?? priorInvite.joinCode;
-  const seen = saved.seen(latest.id);
+  const seen = saved.seen(latest.id) ??
+    (latest.playback?.pending.includes(latest.seat) ? latest.playback.revision - 1 : null);
   const catchingUp = seen !== null && seen < latest.revision;
   const match = catchingUp ? await (await request(`read/${latest.id}?revision=${seen}`, {token})).json() : latest;
   const controller = new AbortController();
@@ -93,7 +95,7 @@ export async function openMultiplayerPreview(action, data) {
         } catch (error) {
           if (controller.signal.aborted) return;
           if (error instanceof PreviewError) {
-            connectionChanged(error.message);
+            connectionChanged(error.message, error.status);
             return;
           }
         }
@@ -103,7 +105,11 @@ export async function openMultiplayerPreview(action, data) {
       }
     },
     async play(view, cell) {
-      await request(`submit/${match.id}`, {token, data: matchCommand(view, cell), signal: controller.signal});
+      const response = await request(`submit/${match.id}`, {token, data: matchCommand(view, cell), signal: controller.signal});
+      return (await response.json()).revision;
+    },
+    async acknowledgePlayback(revision) {
+      await request(`finish-playback/${match.id}`, {token, data: {revision}, signal: controller.signal});
     },
     close() {
       controller.abort();

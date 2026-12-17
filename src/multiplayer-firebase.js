@@ -27,13 +27,14 @@ export async function openFirebaseMatch(action, input) {
   const previous = saved.last;
   if (action === 'resume' && !previous.id) throw Error('There is no multiplayer game saved on this device.');
 
-  const data = action === 'resume' ? {operation: 'read', matchId: previous.id} : {operation: action, ...input};
+  const data = action === 'resume' ? {operation: 'read', matchId: previous.id} : {operation: action, ...input, syncPlayback: true};
   const {data: latest} = await callMatch(data);
   const priorInvite = latest.id === previous.id ? previous : {};
   const inviteCode = latest.inviteCode ?? priorInvite.inviteCode;
   const joinCode = latest.joinCode ?? priorInvite.joinCode;
   const updates = collection(db, 'matchFeeds', user.uid, 'matches', latest.id, 'updates');
-  const seen = saved.seen(latest.id);
+  const seen = saved.seen(latest.id) ??
+    (latest.playback?.pending.includes(latest.seat) ? latest.playback.revision - 1 : null);
   const catchingUp = seen !== null && seen < latest.revision;
   const match = catchingUp ? (await getDocFromServer(doc(updates, String(seen)))).data() : latest;
   if (!match) throw Error('Could not load multiplayer playback. Try resuming again.');
@@ -58,17 +59,21 @@ export async function openFirebaseMatch(action, input) {
             const update = entry.data();
             if (update.revision <= revision) continue;
             if (update.revision !== revision + 1) {
-              connectionChanged('Playback history is incomplete. Try resuming again.');
+              connectionChanged('Playback history is incomplete. Try resuming again.', 'history-gap');
               return;
             }
             revision = update.revision;
             publish(update);
           }
           connectionChanged('');
-        }, error => connectionChanged(error.message));
+        }, error => connectionChanged(error.message, error.code));
     },
     async play(view, cell) {
-      await callMatch({operation: 'submit', matchId: latest.id, command: matchCommand(view, cell)});
+      const {data} = await callMatch({operation: 'submit', matchId: latest.id, command: matchCommand(view, cell)});
+      return data.revision;
+    },
+    async acknowledgePlayback(revision) {
+      await callMatch({operation: 'finish-playback', matchId: latest.id, revision});
     },
     close() {
       unsubscribe?.();

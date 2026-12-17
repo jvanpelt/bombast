@@ -57,8 +57,9 @@ function gameAction(input, player) {
 }
 
 export function matchView(id, match, seat) {
-  const {state, revision, lastEvents} = match;
+  const {state, revision, lastEvents, playback = null} = match;
   const view = state ? localView({state}, seat) : null;
+  if (playback) view.legal = [];
   if (view?.choice && view.choice.target === undefined) delete view.choice.target;
   const events = structuredClone(lastEvents);
   for (const event of events) {
@@ -70,7 +71,7 @@ export function matchView(id, match, seat) {
     status: view?.stage === 'ended' ? 'ended' : state ? 'playing' : 'waiting',
     players: match.members.map(({name}) => name),
     ownCommit: state?.commits[seat] ?? null,
-    view, events,
+    view, events, playback,
   };
 }
 
@@ -78,12 +79,12 @@ export function matchView(id, match, seat) {
 // A transaction reads the latest match and atomically persists a returned next match.
 export function createMatchService(store, {now = Date.now} = {}) {
   return {
-    async create(uid, name, count = DEFAULT_PLAYER_COUNT) {
+    async create(uid, name, count = DEFAULT_PLAYER_COUNT, syncPlayback = false) {
       requireIdentity(uid);
       if (![2, 3, 4].includes(count)) {
         throw new MatchError('invalid-argument', 'Choose two, three, or four players.');
       }
-      const member = {uid, name: playerName(name, 0), lastAction: null};
+      const member = {uid, name: playerName(name, 0), lastAction: null, syncPlayback: syncPlayback === true};
       const id = randomBytes(16).toString('hex');
       const token = randomBytes(24).toString('hex');
       const joinCode = Array.from(randomBytes(12), byte => JOIN_ALPHABET[byte & 31]).join('');
@@ -98,7 +99,7 @@ export function createMatchService(store, {now = Date.now} = {}) {
         joinCode: joinCode.match(/.{4}/g).join('-'), inviteExpiresAt};
     },
 
-    async join(uid, code, name) {
+    async join(uid, code, name, syncPlayback = false) {
       requireIdentity(uid);
       const input = typeof code === 'string' ? code.trim() : '';
       const invite = INVITE_CODE.exec(input.toLowerCase());
@@ -119,7 +120,9 @@ export function createMatchService(store, {now = Date.now} = {}) {
         if (match.inviteExpiresAt <= now()) throw new MatchError('failed-precondition',
           'This invite has expired. Ask the host to start a new game.');
         const nextSeat = match.members.length;
-        const members = [...match.members, {uid, name: playerName(name, nextSeat), lastAction: null}];
+        const members = [...match.members, {
+          uid, name: playerName(name, nextSeat), lastAction: null, syncPlayback: syncPlayback === true,
+        }];
         const state = members.length === count ? newGame({count, seed: 0, randomKey}) : null;
         for (const player of state?.players ?? []) player.name = members[player.id].name;
         const next = {...match, members, state, revision: match.revision + 1};
@@ -132,6 +135,25 @@ export function createMatchService(store, {now = Date.now} = {}) {
       requireMatchId(id);
       const match = await store.read(id);
       return matchView(id, match, memberSeat(match, uid));
+    },
+
+    async finishPlayback(uid, id, revision) {
+      requireIdentity(uid);
+      requireMatchId(id);
+      if (!Number.isSafeInteger(revision) || revision < 1) {
+        throw new MatchError('invalid-argument', 'Invalid playback revision.');
+      }
+      return store.transact(id, match => {
+        const seat = memberSeat(match, uid);
+        const playback = match.playback;
+        if (playback?.revision !== revision || !playback.pending.includes(seat)) return {value: {revision: match.revision}};
+        const pending = playback.pending.filter(player => player !== seat);
+        const next = {
+          ...match, playback: pending.length ? {...playback, pending} : null,
+          revision: match.revision + 1, lastEvents: [],
+        };
+        return {next, value: {revision: next.revision}};
+      });
     },
 
     async submit(uid, matchId, command) {
@@ -149,6 +171,7 @@ export function createMatchService(store, {now = Date.now} = {}) {
           return {value: matchView(matchId, match, seat)};
         }
         if (!match.state) throw new MatchError('failed-precondition', 'Wait for all players to join.');
+        if (match.playback) throw new MatchError('failed-precondition', 'Waiting for everyone to finish the round.');
         let result;
         try {
           result = applyAction(match.state, action);
@@ -157,9 +180,13 @@ export function createMatchService(store, {now = Date.now} = {}) {
         }
         const members = [...match.members];
         members[seat] = {...members[seat], lastAction: action};
+        const revision = match.revision + 1;
+        const roundComplete = result.state.stage === 'planning' && result.state.round > match.state.round;
+        const playback = roundComplete && members.every(member => member.syncPlayback)
+          ? {revision, pending: result.state.players.filter(player => player.hp).map(player => player.id)}
+          : null;
         const next = {
-          ...match, members, state: result.state,
-          revision: match.revision + 1, lastEvents: result.events,
+          ...match, members, state: result.state, playback, revision, lastEvents: result.events,
         };
         return {next, value: matchView(matchId, next, seat)};
       });

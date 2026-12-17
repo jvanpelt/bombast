@@ -2,6 +2,7 @@
 
 ## Multiplayer
 
+- [ ] Reproduce the intermittent delay reported in a two-phone hosted match. Compare both devices' diagnostics for the same revision, especially after confirming Mind Control or Portal, to measure time spent submitting, receiving, queued for playback, and rendering.
 - [x] Replay unseen multiplayer actions in order on resume. Remember the last completed playback revision in the player's browser.
 - [ ] Test async catch-up on separate devices. Cover reopening after one or more rounds, reconnecting during playback, and pausing for a Portal, Mind Control, or placement choice before continuing.
 - [ ] Playtest private live matches with two to four players. Check invite links and manual codes, near-simultaneous commits, move privacy before reveal, rejoining mid-round, and consistent results across devices.

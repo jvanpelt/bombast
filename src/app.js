@@ -1,4 +1,5 @@
 import {distance} from './engine.js';
+import {version} from '../package.json';
 import {actionBanner, cardKey, escape, screenDialog} from './components.js';
 import {animateBeat, captureMotionOrigins} from './effects.js';
 import {buildPlayback} from './playback.js';
@@ -28,12 +29,17 @@ class BombastApp extends HTMLElement {
   match = null;
   matchUpdates = [];
   matchLog = [];
+  multiplayerLog = [];
+  playbackAck = null;
+  playbackAckTimer = null;
   connectionMessage = '';
   sending = false;
   onInviteChange = () => {
     if (this.inviteCode !== null) this.home();
   };
   onVisibilityChange = () => {
+    if (this.match) this.recordMultiplayer(document.hidden ? 'page-hidden' : 'page-visible');
+    if (!document.hidden && !this.playback) void this.acknowledgePlayback();
     if (!this.match || !this.playback) return;
     if (document.hidden) {
       clearTimeout(this.playback.timer);
@@ -73,9 +79,12 @@ class BombastApp extends HTMLElement {
           </section>
           <div class="menu-actions">
             <button data-action="card-key" aria-haspopup="dialog" aria-controls="card-key">Card key</button>
+            <button data-action="copy-multiplayer-log" hidden>Copy multiplayer diagnostics</button>
             <button data-action="home">Home</button>
             ${TEST_BUILD ? '<button data-action="dev" aria-haspopup="dialog" aria-controls="game-developer" hidden>Developer mode</button>' : ''}
           </div>
+          <p class="menu-feedback multiplayer-feedback" role="status" hidden></p>
+          <textarea class="multiplayer-log" aria-label="Multiplayer diagnostics" readonly hidden></textarea>
           <div class="menu-history"></div>`)}
       ${screenDialog('card-key', 'Card key', cardKey(), 'Back to menu')}`;
     this.screen = this.querySelector('.screen');
@@ -268,6 +277,11 @@ class BombastApp extends HTMLElement {
   }
 
   instruction(view) {
+    if (this.match?.playback) {
+      const pending = this.match.playback.pending;
+      if (pending.includes(this.viewer)) return 'Syncing round results…';
+      return `Waiting for ${pending.map(seat => this.match.players[seat]).join(', ')} to finish watching the round.`;
+    }
     if (this.match && view.choice && view.choice.player !== this.viewer) {
       return `Waiting for ${view.players[view.choice.player].name} to choose.`;
     }
@@ -378,16 +392,19 @@ class BombastApp extends HTMLElement {
       }
       this.stopMultiplayer();
       this.multiplayer = connection;
+      this.multiplayerLog = [];
       this.menuHistory.replaceChildren();
       this.clearInvite();
       connection.remember();
       this.connectionMessage = connection.catchingUp ? 'Catching up…' : 'Connecting to multiplayer…';
+      this.recordMultiplayer('match-opened', {action, catchingUp: connection.catchingUp, visibility: document.visibilityState});
       this.updateMatch(connection.match);
       void connection.watch(match => {
         if (this.multiplayer === connection) this.updateMatch(match);
-      }, message => {
+      }, (message, code) => {
         if (this.multiplayer !== connection || message === this.connectionMessage) return;
         this.connectionMessage = message;
+        this.recordMultiplayer('feed-status', {status: code ?? (message ? 'connecting' : 'current')});
         if (!this.playback) this.render();
       });
     } catch (error) {
@@ -402,6 +419,9 @@ class BombastApp extends HTMLElement {
   }
 
   stopMultiplayer() {
+    clearTimeout(this.playbackAckTimer);
+    this.playbackAckTimer = null;
+    this.playbackAck = null;
     this.multiplayer?.close();
     this.multiplayer = null;
     this.match = null;
@@ -434,6 +454,14 @@ class BombastApp extends HTMLElement {
   updateMatch(match) {
     const latest = this.matchUpdates.at(-1) ?? this.match;
     if (latest && match.revision <= latest.revision) return;
+    const {view} = match;
+    this.recordMultiplayer('revision-received', {
+      seat: match.seat + 1, revision: match.revision, round: view?.round, stage: view?.stage ?? match.status,
+      choice: view?.choice?.type, choiceSeat: view?.choice ? view.choice.player + 1 : undefined,
+      publishedAt: match.publishedAt?.toDate().toISOString(),
+      queuedRevisions: this.matchUpdates.length, playingRevision: this.playback ? this.match.revision : undefined,
+      committed: view?.ready, waitingForPlayback: match.playback?.pending.map(seat => seat + 1),
+    });
     this.matchUpdates.push(match);
     this.playMatchUpdates();
   }
@@ -446,7 +474,8 @@ class BombastApp extends HTMLElement {
       this.message = '';
       if (next.view) {
         const before = previous?.view;
-        if (before && next.view.round > before.round && next.view.stage === 'planning' && next.view.legal.length) {
+        if (before && (next.view.round > before.round || previous.playback && !next.playback) &&
+            next.view.stage === 'planning' && next.view.legal.length) {
           this.message = NEXT_ROUND_MESSAGE;
         }
         const sameChoice = before?.stage === next.view.stage && before.round === next.view.round &&
@@ -468,20 +497,78 @@ class BombastApp extends HTMLElement {
 
   finishRevision() {
     this.render();
-    if (this.match) this.multiplayer.finish(this.match.revision);
+    if (this.match) {
+      const choice = this.match.view?.choice;
+      this.recordMultiplayer('revision-shown', {choice: choice?.type, choiceSeat: choice ? choice.player + 1 : undefined});
+      this.multiplayer.finish(this.match.revision);
+      void this.acknowledgePlayback();
+    }
+  }
+
+  async acknowledgePlayback() {
+    const connection = this.multiplayer;
+    const roundEnd = this.match?.playback;
+    if (!roundEnd?.pending.includes(this.match.seat) || this.playback || document.hidden ||
+        this.playbackAck === roundEnd.revision || this.playbackAckTimer !== null) return;
+    this.playbackAck = roundEnd.revision;
+    this.recordMultiplayer('playback-confirmation-sent');
+    try {
+      await connection.acknowledgePlayback(roundEnd.revision);
+      if (this.multiplayer === connection) this.recordMultiplayer('playback-confirmed', {roundEnd: roundEnd.revision});
+    } catch (error) {
+      if (this.multiplayer !== connection || this.playbackAck !== roundEnd.revision) return;
+      this.recordMultiplayer('playback-confirmation-error', {code: error.code ?? error.status ?? 'unknown'});
+      this.playbackAck = null;
+      this.playbackAckTimer = setTimeout(() => {
+        this.playbackAckTimer = null;
+        void this.acknowledgePlayback();
+      }, 4000);
+    }
+  }
+
+  recordMultiplayer(event, details) {
+    this.multiplayerLog.push({
+      time: new Date().toISOString(), elapsedMs: Math.round(performance.now()),
+      event, revision: this.match?.revision, ...details,
+    });
+    if (this.multiplayerLog.length > 120) this.multiplayerLog.shift();
+  }
+
+  async copyMultiplayerLog() {
+    const feedback = this.gameMenu.querySelector('.multiplayer-feedback');
+    const field = this.gameMenu.querySelector('.multiplayer-log');
+    const report = JSON.stringify({version, seat: this.match.seat + 1, events: this.multiplayerLog}, null, 2);
+    feedback.hidden = false;
+    try {
+      await navigator.clipboard.writeText(report);
+      field.hidden = true;
+      feedback.textContent = 'Multiplayer diagnostics copied.';
+    } catch {
+      field.value = report;
+      field.hidden = false;
+      field.select();
+      feedback.textContent = 'Copy the selected diagnostics.';
+    }
   }
 
   async playMultiplayer() {
     const view = this.match.view;
     if (this.sending || this.connectionMessage || !view.legal.includes(this.selected)) return;
     const connection = this.multiplayer;
+    const action = view.choice ? 'choose' : 'commit';
+    const revision = this.match.revision;
+    this.recordMultiplayer('action-sent', {action});
     this.sending = true;
     this.message = '';
     this.render();
     try {
-      await connection.play(view, this.selected);
+      const acceptedRevision = await connection.play(view, this.selected);
+      if (this.multiplayer === connection) this.recordMultiplayer('action-accepted', {action, revision, acceptedRevision});
     } catch (error) {
-      if (this.multiplayer === connection) this.message = error.message;
+      if (this.multiplayer === connection) {
+        this.recordMultiplayer('action-error', {action, revision, code: error.code ?? error.status ?? 'unknown'});
+        this.message = error.message;
+      }
     } finally {
       if (this.multiplayer === connection) {
         this.sending = false;
@@ -571,6 +658,10 @@ class BombastApp extends HTMLElement {
       this.cardKeyDialog.scrollTop = 0;
       return;
     }
+    if (action === 'copy-multiplayer-log' && this.match && this.gameMenu.open) {
+      await this.copyMultiplayerLog();
+      return;
+    }
     if ((!this.game && !this.match?.view) || this.playback) return;
     if (action === 'ready') {
       this.handoff = false;
@@ -580,6 +671,9 @@ class BombastApp extends HTMLElement {
     } else if (action === 'menu') {
       this.saveFeedback.textContent = '';
       this.saveFeedback.parentElement.hidden = Boolean(this.match);
+      this.gameMenu.querySelector('[data-action="copy-multiplayer-log"]').hidden = !this.match;
+      this.gameMenu.querySelector('.multiplayer-feedback').hidden = true;
+      this.gameMenu.querySelector('.multiplayer-log').hidden = true;
       const player = this.game?.state.players[this.viewer];
       this.nameForm.hidden = !player;
       this.nameInput.value = player?.name ?? '';
@@ -636,6 +730,9 @@ class BombastApp extends HTMLElement {
       this.finishRevision();
       return;
     }
+    if (this.match) this.recordMultiplayer('playback-started', {
+      speed: this.gameSpeed, frames: frames.length, plannedMs: frames.reduce((total, frame) => total + frame.duration, 0),
+    });
     this.playback = {
       frames, index: 0, timer: null,
       moveFocus: document.activeElement?.matches('[data-action="play"]:focus-visible'),
@@ -663,6 +760,9 @@ class BombastApp extends HTMLElement {
     }
     const origins = captureMotionOrigins(this.querySelector('.board-wrap'), frame.motion);
     this.render();
+    if (this.match && (playback.index === 0 || frame.kind === 'travel')) {
+      this.recordMultiplayer('frame-rendered', {frame: playback.index, kind: frame.kind, card: frame.card});
+    }
     playback.timer = setTimeout(() => {
       if (this.playback !== playback) return;
       playback.timer = null;

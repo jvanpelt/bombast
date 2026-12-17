@@ -46,12 +46,14 @@ try {
     guest('unsigned', false), guest('host'), guest('guest-a'), guest('guest-b'), guest('guest-c'), guest('outsider'),
   ]);
   await assert.rejects(visitor.call('create', {count: 4}), {code: 'functions/unauthenticated'});
-  const created = await host.call('create', {count: 4, name: 'Host'});
+  const created = await host.call('create', {count: 4, name: 'Host', syncPlayback: true});
   const matchId = created.id;
   assert.equal(created.status, 'waiting');
   const seats = [host];
   for (const [index, user] of [a, b, c].entries()) {
-    const joined = await user.call('join', {code: index === 1 ? created.joinCode : created.inviteCode, name: `Guest ${index + 1}`});
+    const joined = await user.call('join', {
+      code: index === 1 ? created.joinCode : created.inviteCode, name: `Guest ${index + 1}`, syncPlayback: true,
+    });
     assert.equal(joined.seat, index + 1);
     seats.push(user);
   }
@@ -77,13 +79,21 @@ try {
   assert.equal(observed.view.round, 2);
   assert.deepEqual(observed.events.find(event => event.type === 'reveal').moves.map(move => move.to), corners);
   assert.deepEqual(observed.view.board, final.view.board);
+  assert.ok(observed.publishedAt.toMillis() > 0);
+  const hostReveal = await getDocFromServer(updateRef(host.db, host.uid, matchId, final.revision));
+  assert.equal(hostReveal.data().publishedAt.toMillis(), observed.publishedAt.toMillis());
+  assert.deepEqual(observed.playback.pending, [0, 1, 2, 3]);
+  const finish = user => user.call('finish-playback', {matchId, revision: final.revision});
+  await Promise.all(seats.slice(0, 3).map(finish));
+  await assert.rejects(a.call('submit', {matchId, command: command(2, corners[1])}), {code: 'functions/failed-precondition'});
+  await finish(c);
   const next = await a.call('submit', {matchId, command: command(2, corners[1])});
   const offline = await Promise.all([recovered.revision, final.revision, next.revision].map(async revision =>
     (await getDocFromServer(updateRef(host.db, host.uid, matchId, revision))).data()));
   assert.equal(offline[0].ownCommit, 0);
   assert.ok(offline[1].events.some(event => event.type === 'reveal'));
   assert.deepEqual(offline[2].view.ready, [false, true, false, false]);
-  console.log('Verified links and codes, four seats, private Firestore feeds, one shared reveal, and missed history after the next round starts.');
+  console.log('Verified four seats, private Firestore feeds, a shared reveal, and a next-round gate that waits for all four seats.');
 } finally {
   await Promise.all(apps.map(deleteApp));
 }
