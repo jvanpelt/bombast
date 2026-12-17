@@ -13,7 +13,8 @@
 
 ## Tutorial
 
-- [ ] Build an animated tutorial using the game board, pieces, and cards. Use the tabletop rulebook’s **Example Game Play** section as a starting point for the text and images. The section link is in `docs/LOCAL-SOURCES.md`.
+- [x] Prototype a one-round tutorial using the game board, pieces, and cards. The tabletop rulebook’s **Example Game Play** section is linked in `docs/LOCAL-SOURCES.md`.
+- [ ] Playtest the optional **How to play** entry with first-time players. Check whether one guided round is enough to choose and commit a move in the first real game.
 
 ## Board effects
 

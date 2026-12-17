@@ -58,7 +58,7 @@ function submit(game, player, cell, events) {
   events.push(...result.events);
 }
 
-export function playLocal(input, cell) {
+export function playLocal(input, cell, decideBot = botDecision) {
   const game = {...input};
   const round = game.state.round;
   const events = [];
@@ -74,7 +74,7 @@ export function playLocal(input, cell) {
     let actor = nextActor(game);
     while (game.state.round === round && actor !== null && actor !== 0) {
       const view = publicView(game.state, actor);
-      submit(game, actor, botDecision(view, actor, rng), events);
+      submit(game, actor, decideBot(view, actor, rng), events);
       actor = nextActor(game);
     }
     game.botSeed = rng.seed;
