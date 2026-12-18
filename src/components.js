@@ -75,9 +75,10 @@ function boardDie(player, die, duration) {
     ${cube(player)}${face}</span>` : face;
 }
 
-function liftedPiece(piece, id, reveal) {
+function liftedPiece(piece, id, reveal, target = false) {
   const color = CARDS[id]?.color;
-  return `<span class="turn-focus ${color ? 'with-face' : ''} ${reveal ? 'lift-reveal' : ''}" aria-hidden="true"
+  return `<span class="turn-focus ${target ? 'target-focus' : ''} ${color ? 'with-face' : ''}
+    ${reveal ? 'lift-reveal' : ''}" aria-hidden="true"
     ${color ? `style="--face-color:${color}"` : ''}>${boardFace(id, true)}${piece}</span>`;
 }
 
@@ -87,13 +88,17 @@ class BombastBoard extends HTMLElement {
     const dice = new Map(frame?.dice?.map(die => [die.player, die]));
     const damaged = new Set(frame?.results?.filter(event => event.type === 'damage')
       .map(event => view.players[event.player].pos));
+    const choiceTarget = view.choice?.target;
     this.innerHTML = view.board.map((id, cell) => {
       const players = view.players.filter(player => player.hp && player.pos === cell);
       const shared = players.length > 1;
+      const targeted = players.some(player => player.id === choiceTarget);
       const pieces = players.map(player => {
         const die = dice.get(player.id);
         const piece = die ? boardDie(player, die, frame.duration) : cube(player);
-        return `<span class="board-piece" data-player="${player.id}" aria-hidden="true">${piece}</span>`;
+        const choiceClass = player.id === choiceTarget ? ' choice-target-piece'
+          : player.id === view.choice?.player ? ' choice-actor-piece' : '';
+        return `<span class="board-piece${choiceClass}" data-player="${player.id}" aria-hidden="true">${piece}</span>`;
       }).join('');
       const occupants = players.map(player => {
         const die = dice.get(player.id);
@@ -112,19 +117,20 @@ class BombastBoard extends HTMLElement {
       const damage = damaged.has(cell) || (affected && frame?.kind === 'effect');
       const acting = players.length === 1 && players[0].id === (frame?.actor ?? view.choice?.player);
       const rememberedCard = frame?.cardCell === cell ? frame.card : choiceCards[view.choice?.type];
+      const groupedPieces = shared ? `<span class="shared-pieces">${pieces}</span>` : pieces;
       const classes = ['tile', !card && 'empty', legal && 'legal', extended && 'extended',
         tutorialDestination && 'tutorial-destination',
         claims.length && 'revealed-destination', focused && 'playing-cell', affected && 'affected-cell', damage && 'damage-cell',
         affected && frame?.kind === 'refill' && 'dealing',
-        acting && 'acting-tile', shared && 'shared-tile',
+        acting && 'acting-tile', targeted && 'target-tile', shared && 'shared-tile',
         inArea && 'effect-area', frame?.kind === 'effect' && !inArea && !focused && !affected && !acting && 'outside-effect',
         selected === cell && 'selected', view.choice?.from === cell && 'choice-origin'].filter(Boolean).join(' ');
       return `<button class="${classes}" data-cell="${cell}" aria-pressed="${selected === cell}"
         style="--card:${card?.color ?? '#7a7f86'}"
         aria-label="${coordinates(cell)}, ${card?.name ?? 'Empty'}${occupants.length ? ', '+occupants.join('; ') : ''}${extended ? ', uses Long Jump' : ''}${claimNames.length ? ', chosen by '+escape(claimNames.join(', ')) : ''}"
         ${legal || developer ? '' : 'disabled'}>
-        ${acting ? liftedPiece(pieces, id ?? rememberedCard, frame?.kind === 'card')
-          : boardFace(id, players.length === 1) + (shared ? `<span class="shared-pieces">${pieces}</span>` : pieces)}
+        ${acting || targeted ? liftedPiece(groupedPieces, id ?? (acting ? rememberedCard : null), frame?.kind === 'card', targeted)
+          : boardFace(id, players.length === 1) + groupedPieces}
         ${claims.length ? `<span class="move-claims" aria-hidden="true">${claims.map(move =>
           '<i style="--player:'+view.players[move.player].color+'"></i>').join('')}</span>` : ''}
       </button>`;
@@ -132,7 +138,11 @@ class BombastBoard extends HTMLElement {
   }
 }
 
-export function actionBanner(frame, status, emphasizeStatus = false) {
+export function actionBanner(frame, status, emphasizeStatus = false, view, singleLineChoice = false) {
+  if (!frame && view?.choice) {
+    const {player, type} = view.choice;
+    frame = {kind: 'choice', actor: player, card: choiceCards[type], view, title: status, singleLine: singleLineChoice};
+  }
   if (!frame) {
     const copy = escape(status);
     return `<div class="status">${emphasizeStatus ? `<strong class="cue-text">${copy}</strong>` : copy}</div>`;
@@ -145,7 +155,7 @@ export function actionBanner(frame, status, emphasizeStatus = false) {
   return `<div class="status round-cue ${icons} ${frame.kind === 'card' ? 'card-reveal' : ''}" data-beat="${frame.kind}"
     style="--cue:${card?.color ?? '#f6b04b'}">
     ${player ? `<span class="cue-actor" aria-hidden="true">${cube(player)}</span>` : ''}
-    <div class="cue-copy"><strong class="cue-text">${escape(copy)}</strong></div>
+    <div class="cue-copy"><strong class="cue-text${frame.singleLine ? ' single-line' : ''}"${frame.singleLine ? ` title="${escape(copy)}"` : ''}>${escape(copy)}</strong></div>
     ${card ? `<span class="played-card" aria-hidden="true">${icon(frame.card)}</span>` : ''}
   </div>`;
 }

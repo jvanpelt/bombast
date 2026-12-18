@@ -218,8 +218,26 @@ test('shows the Laser path and its actual targets before damage or Shield consum
   assert.deepEqual(beam.affected, [27, 45]);
   assert.deepEqual(beam.view.players.map(player => player.hp), [10, 10, 10, 10]);
   assert.deepEqual(beam.view.players[1].held, ['shield']);
+  assert.equal(hit.statement, 'Shield blocks Laser');
   assert.deepEqual(hit.view.players.map(player => player.hp), [10, 10, 9, 10]);
   assert.deepEqual(hit.view.players[1].held, []);
+});
+
+test('announces when Shield blocks a Rage-powered Pilfer', () => {
+  const state = setup({0:'pilfer'}, [0, 48]);
+  state.players[0].hp = 8;
+  state.players[0].held = ['rage'];
+  state.players[1].hp = 2;
+  state.players[1].held = ['shield'];
+  const first = commit(state, 0);
+  const frames = framesFor(first.state, commit(first.state, 1));
+  const attack = frames.find(frame => frame.kind === 'effect');
+  const result = frames.find(frame => frame.kind === 'result' && frame.card === 'pilfer');
+  assert.equal(attack.statement, 'Attacks with Pilfer + Rage!');
+  assert.equal(attack.transfer, false);
+  assert.equal(result.statement, 'Shield blocks Pilfer');
+  assert.deepEqual(result.view.players.map(player => player.hp), [8, 2]);
+  assert.deepEqual(result.view.players[1].held, []);
 });
 
 test('only shows a Pilfer transfer when the attacker receives health', () => {

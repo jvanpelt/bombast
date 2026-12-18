@@ -1,6 +1,6 @@
 import {applyAction, newGame, publicView} from './engine.js';
 import {living, random} from './game-state.js';
-import {botDecision} from './bots.js';
+import {botDecision, BOT_LEVELS, DEFAULT_BOT_LEVEL} from './bots.js';
 import {describeEvent} from './game-log.js';
 
 export const SAVE_VERSION = 1;
@@ -15,8 +15,9 @@ function draw(pool, rng) {
   return pool.splice(index, 1)[0];
 }
 
-export function startLocal({count, mode = 'solo', seed = Date.now() >>> 0, playerName = ''}) {
+export function startLocal({count, mode = 'solo', seed = Date.now() >>> 0, playerName = '', botLevel = DEFAULT_BOT_LEVEL}) {
   const state = newGame({count, seed});
+  const game = {saveVersion: SAVE_VERSION, mode, state, botSeed: (seed ^ 0x9e3779b9) >>> 0, log: []};
   if (mode === 'pass') {
     for (const player of state.players) player.name = `Player ${player.id + 1}`;
   } else if (mode === 'solo') {
@@ -27,8 +28,16 @@ export function startLocal({count, mode = 'solo', seed = Date.now() >>> 0, playe
     for (const player of state.players.slice(1)) {
       player.name = `${draw(titles, nameRng)} ${draw(names, nameRng)}`;
     }
+    if (botLevel === 'mixed' && count > 2) {
+      const levels = Object.keys(BOT_LEVELS);
+      const levelRng = {seed: (seed ^ 0x27d4eb2f) >>> 0};
+      game.botLevel = 'mixed';
+      game.botLevels = state.players.slice(1).map(() => draw(levels, levelRng));
+    } else {
+      game.botLevel = Object.hasOwn(BOT_LEVELS, botLevel) ? botLevel : DEFAULT_BOT_LEVEL;
+    }
   }
-  return {saveVersion: SAVE_VERSION, mode, state, botSeed: (seed ^ 0x9e3779b9) >>> 0, log: []};
+  return game;
 }
 
 export function nextActor(game) {
@@ -74,7 +83,8 @@ export function playLocal(input, cell, decideBot = botDecision) {
     let actor = nextActor(game);
     while (game.state.round === round && actor !== null && actor !== 0) {
       const view = publicView(game.state, actor);
-      submit(game, actor, decideBot(view, actor, rng), events);
+      const level = game.botLevel === 'mixed' ? game.botLevels[actor - 1] : game.botLevel;
+      submit(game, actor, decideBot(view, actor, rng, level), events);
       actor = nextActor(game);
     }
     game.botSeed = rng.seed;

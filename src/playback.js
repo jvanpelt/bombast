@@ -263,8 +263,10 @@ export function buildPlayback(before, after, events, timeScale = 1, visualRandom
         }
         if (card === 'health' && !results.length) audience.push('Already at full health');
         if (!audience.length) break;
+        const blocked = results.some(result => result.type === 'block');
         frame({
-          kind: 'result', ...cue, detail: audience.join(' · '), duration: timing.result, results,
+          kind: 'result', ...cue, statement: blocked ? `Shield blocks ${info.name}` : cue.statement,
+          detail: audience.join(' · '), duration: timing.result, results,
           affected: affectedCells(results, display.players),
         });
         break;

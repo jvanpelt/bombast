@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CARDS, applyAction, legalMoves, newGame, publicView} from '../src/engine.js';
-import {botDecision} from '../src/bots.js';
+import {botDecision, BOT_LEVELS} from '../src/bots.js';
 import {decodeSave} from '../src/save-format.js';
 import {playLocal, startLocal} from '../src/local-game.js';
 
@@ -298,16 +298,62 @@ test('local saves preserve hidden moves and bot randomness is independent of the
 });
 
 test('bots choose a safe destination or stay when every legal destination is a Mine', () => {
-  const game = startLocal({count:2, seed:42});
-  game.state = scenario([48, 0], {0:'mine', 1:'mine', 7:'mine', 8:'blank'});
-  const escaped = playLocal(game, 48);
-  assert.equal(escaped.events.find(event => event.type === 'reveal').moves[1].to, 8);
-  assert.equal(escaped.game.state.players[1].hp, 10);
+  for (const botLevel of Object.keys(BOT_LEVELS)) {
+    const game = startLocal({count:2, seed:42, botLevel});
+    game.state = scenario([48, 0], {0:'mine', 1:'mine', 7:'mine', 8:'blank'});
+    const escaped = playLocal(game, 48);
+    assert.equal(escaped.events.find(event => event.type === 'reveal').moves[1].to, 8);
+    assert.equal(escaped.game.state.players[1].hp, 10);
 
-  game.state.board[8] = 'mine';
-  const trapped = playLocal(game, 48);
-  assert.equal(trapped.events.find(event => event.type === 'reveal').moves[1].to, 0);
-  assert.equal(trapped.game.state.players[1].hp, 9);
+    game.state.board[8] = 'mine';
+    const trapped = playLocal(game, 48);
+    assert.equal(trapped.events.find(event => event.type === 'reveal').moves[1].to, 0);
+    assert.equal(trapped.game.state.players[1].hp, 9);
+  }
+});
+
+test('Hard bots consider lethal threats from opponents’ possible destinations', () => {
+  const state = scenario([24, 0], {0:'shield', 1:'nuke'});
+  state.players[1].hp = 1;
+  for (const cell of [16, 17, 18, 23, 24, 25, 30, 31, 32]) state.board[cell] = 'nuke';
+  const view = publicView(state, 1);
+  assert.equal(botDecision(view, 1, {seed:42}, 'normal'), 1);
+  assert.equal(botDecision(view, 1, {seed:42}, 'hard'), 0);
+});
+
+test('Hard bots favor healing when injured', () => {
+  const state = scenario([48, 0], {0:'health', 1:'nuke'});
+  state.players[1].hp = 6;
+  assert.equal(botDecision(publicView(state, 1), 1, {seed:0}, 'hard'), 0);
+  state.players[1].hp = 10;
+  assert.equal(botDecision(publicView(state, 1), 1, {seed:0}, 'hard'), 1);
+});
+
+test('Hard bots move toward useful clusters beyond the current move radius', () => {
+  const options = [1, 7];
+  const east = scenario([48, 0], {4:'shield', 5:'shield', 6:'shield'});
+  const south = scenario([48, 0], {28:'shield', 35:'shield', 42:'shield'});
+  const decide = state => botDecision({...publicView(state, 1), legal:options}, 1, {seed:0}, 'hard');
+  assert.equal(decide(east), 1);
+  assert.equal(decide(south), 7);
+});
+
+test('Hard bots favor Grenades and Lasers that can reach opponents after movement', () => {
+  for (const [card, position] of [['grenade', 24], ['laser', 18]]) {
+    const state = scenario([position, 0], {1:card, 8:card});
+    const view = () => ({...publicView(state, 1), legal:[1, 8]});
+    assert.equal(botDecision(view(), 1, {seed:0}, 'hard'), 8, card);
+    state.board[8] = 'blank';
+    assert.equal(botDecision(view(), 1, {seed:0}, 'hard'), 8, `prefer Blank to an out-of-range ${card}`);
+  }
+});
+
+test('Easy bots rank the cards without considering HP or opponents’ positions', () => {
+  const state = scenario([24, 0], {0:'shield', 1:'health', 7:'mine', 8:'grenade'});
+  assert.equal(botDecision(publicView(state, 1), 1, {seed:42}, 'easy'), 1);
+  state.players[0].pos = 9;
+  state.players[1].hp = 1;
+  assert.equal(botDecision(publicView(state, 1), 1, {seed:42}, 'easy'), 1);
 });
 
 test('a bot can place an opponent on a Mine after winning a contested cell', () => {
@@ -383,6 +429,7 @@ test('version 1 movement saves migrate, while malformed commitments and choices 
     board:older.board, deck:older.deck, discard:older.discard, diceOverride:4,
   };
   const game = decodeSave(legacy);
+  assert.equal(game.botLevel, 'normal');
   assert.deepEqual(game.state.players, legacy.players);
   assert.deepEqual(game.state.board, legacy.board);
   assert.deepEqual(game.state.dice, [4]);
@@ -392,4 +439,36 @@ test('version 1 movement saves migrate, while malformed commitments and choices 
   const invalid = {...startLocal({count:2}), state};
   invalid.state.choice.options = [48];
   assert.throws(() => decodeSave(invalid), /Unexpected card destination/);
+});
+
+test('solo saves keep their difficulty and older solo saves default to Normal', () => {
+  for (const botLevel of Object.keys(BOT_LEVELS)) {
+    const game = startLocal({count:2, seed:42, botLevel});
+    assert.equal(decodeSave(JSON.parse(JSON.stringify(game))).botLevel, botLevel);
+    assert.equal(playLocal(game, 0).game.botLevel, botLevel);
+  }
+  const {botLevel, ...oldGame} = startLocal({count:2});
+  assert.equal(decodeSave(oldGame).botLevel, 'normal');
+  assert.throws(() => decodeSave({...oldGame, botLevel:'unknown'}), /Unsupported save format/);
+});
+
+test('Mixed assigns distinct levels to bot seats and retains them after resuming', () => {
+  for (const count of [3, 4]) {
+    const options = {count, seed:42, botLevel:'mixed'};
+    const game = startLocal(options);
+    assert.equal(game.botLevel, 'mixed');
+    assert.equal(game.botLevels.length, count - 1);
+    assert.equal(new Set(game.botLevels).size, count - 1);
+    assert.ok(game.botLevels.every(level => Object.hasOwn(BOT_LEVELS, level)));
+    assert.deepEqual(startLocal(options).botLevels, game.botLevels);
+    const restored = decodeSave(JSON.parse(JSON.stringify(game)));
+    const seen = [];
+    playLocal(restored, 0, (view, actor, rng, level) => {
+      seen.push([actor, level]);
+      return botDecision(view, actor, rng, level);
+    });
+    assert.deepEqual(seen.slice(0, count - 1), game.botLevels.map((level, index) => [index + 1, level]));
+    assert.throws(() => decodeSave({...restored, botLevels:['easy','easy']}), /Unexpected mixed AI difficulty/);
+  }
+  assert.equal(startLocal({count:2, botLevel:'mixed'}).botLevel, 'normal');
 });

@@ -2,6 +2,7 @@ import {
   BOARD_SIZE, CARDS, COLORS, HELD_CARDS, VERSION, distance, isCard, isCell, legalMoves, startPlanning,
 } from './game-state.js';
 import {SAVE_VERSION} from './local-game.js';
+import {BOT_LEVELS, DEFAULT_BOT_LEVEL} from './bots.js';
 
 const uint = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
 const die = value => Number.isInteger(value) && value >= 1 && value <= 6;
@@ -99,18 +100,29 @@ export function decodeSave(input) {
     state.dice = state.diceOverride ? [state.diceOverride] : [];
     delete state.diceOverride;
     startPlanning(state);
-    return {saveVersion: SAVE_VERSION, mode: 'solo', state, botSeed: (state.seed ^ 0x9e3779b9) >>> 0, log: []};
+    return {
+      saveVersion: SAVE_VERSION, mode: 'solo', state, botLevel: DEFAULT_BOT_LEVEL,
+      botSeed: (state.seed ^ 0x9e3779b9) >>> 0, log: [],
+    };
   }
 
   const validLog = entry => entry && Number.isSafeInteger(entry.round) && entry.round > 0 &&
     typeof entry.text === 'string' && entry.text.length <= 1500;
+  const validLevel = level => typeof level === 'string' && Object.hasOwn(BOT_LEVELS, level);
   if (input?.saveVersion !== SAVE_VERSION || input.state?.version !== VERSION ||
       !['solo','pass'].includes(input.mode) || !uint(input.botSeed) || !list(input.log, validLog) ||
+      (input.botLevel !== undefined && input.botLevel !== 'mixed' && !validLevel(input.botLevel)) ||
       input.log.length > 120) {
     throw Error('Unsupported save format');
   }
   const snapshot = structuredClone(input);
+  if (snapshot.mode === 'solo') snapshot.botLevel ??= DEFAULT_BOT_LEVEL;
   validateBoard(snapshot.state);
+  if (snapshot.botLevel === 'mixed' && (snapshot.mode !== 'solo' || snapshot.state.players.length < 3 ||
+      !list(snapshot.botLevels, validLevel) || snapshot.botLevels.length !== snapshot.state.players.length - 1 ||
+      new Set(snapshot.botLevels).size !== snapshot.botLevels.length)) {
+    throw Error('Unexpected mixed AI difficulty');
+  }
   validateRound(snapshot.state);
   return snapshot;
 }

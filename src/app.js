@@ -1,4 +1,5 @@
 import {distance} from './engine.js';
+import {BOT_LEVELS, DEFAULT_BOT_LEVEL} from './bots.js';
 import {version} from '../package.json';
 import {actionBanner, cardKey, escape, screenDialog} from './components.js';
 import {animateBeat, captureMotionOrigins} from './effects.js';
@@ -6,7 +7,9 @@ import {buildPlayback} from './playback.js';
 import {coordinates, describeEvent} from './game-log.js';
 import {localView, nextActor, playLocal, startLocal} from './local-game.js';
 import {inviteInput} from './multiplayer-client.js';
-import {GAME_SPEEDS, MAX_PLAYER_NAME_LENGTH, loadGameSpeed, loadPlayerName, saveGameSpeed, savePlayerName} from './preferences.js';
+import {
+  GAME_SPEEDS, MAX_PLAYER_NAME_LENGTH, loadBotLevel, loadGameSpeed, loadPlayerName, saveBotLevel, saveGameSpeed, savePlayerName,
+} from './preferences.js';
 import {resumeLocal, saveLocal} from './storage.js';
 import {narrateTutorial, playTutorial, startTutorial, TUTORIAL_DESTINATION} from './tutorial.js';
 
@@ -54,6 +57,7 @@ class BombastApp extends HTMLElement {
 
   connectedCallback() {
     this.gameSpeed = loadGameSpeed();
+    this.botLevel = loadBotLevel();
     this.playerName = loadPlayerName();
     this.innerHTML = `<div class="screen"></div><div class="sr-only" role="status" aria-atomic="true"></div>
       ${screenDialog('game-menu', 'Menu', `
@@ -118,7 +122,24 @@ class BombastApp extends HTMLElement {
       void this.connectMultiplayer('join', {code, name}, form.querySelector('button[type="submit"]'));
     });
     this.addEventListener('change', event => {
-      if (event.target.name === 'game-speed') {
+      if (event.target.id === 'mode') {
+        const difficulty = this.querySelector('#bot-level');
+        difficulty.disabled = event.target.value !== 'solo';
+        difficulty.closest('label').hidden = difficulty.disabled;
+      } else if (event.target.id === 'count') {
+        const difficulty = this.querySelector('#bot-level');
+        const mixed = difficulty.querySelector('[value="mixed"]');
+        const singleOpponent = event.target.value === '2';
+        mixed.hidden = singleOpponent;
+        mixed.disabled = singleOpponent;
+        difficulty.value = singleOpponent && this.botLevel === 'mixed' ? DEFAULT_BOT_LEVEL : this.botLevel;
+      } else if (event.target.id === 'bot-level') {
+        this.botLevel = event.target.value;
+        const notice = this.screen.querySelector('.home-notice');
+        notice.textContent = '';
+        try { saveBotLevel(this.botLevel); }
+        catch { notice.textContent = 'This browser could not remember your AI difficulty.'; }
+      } else if (event.target.name === 'game-speed') {
         this.gameSpeed = event.target.value;
         this.speedFeedback.textContent = '';
         try { saveGameSpeed(this.gameSpeed); }
@@ -184,6 +205,8 @@ class BombastApp extends HTMLElement {
         <label>Mode <select id="mode"><option value="solo">Single player</option><option value="pass">Pass &amp; play</option>
           ${MULTIPLAYER ? '<option value="multi">Multiplayer</option>' : ''}</select></label>
         <label>Total players <select id="count"><option>2</option><option>3</option><option selected>4</option></select></label>
+        <label>AI difficulty <select id="bot-level">${Object.entries({...BOT_LEVELS, mixed: 'Mixed'}).map(([level, label]) =>
+          `<option value="${level}" ${level === this.botLevel ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
         <button class="primary" data-action="start">Start game</button>
         <button data-action="tutorial">How to play</button>
         <button data-action="resume">Resume last game</button>
@@ -301,13 +324,21 @@ class BombastApp extends HTMLElement {
       if (pending.includes(this.viewer)) return 'Syncing round results…';
       return `Waiting for ${pending.map(seat => this.match.players[seat]).join(', ')} to finish watching the round.`;
     }
-    if (this.match && view.choice && view.choice.player !== this.viewer) {
-      return `Waiting for ${view.players[view.choice.player].name} to choose.`;
+    if (view.choice) {
+      const {player, target, type} = view.choice;
+      const choosing = player === this.viewer;
+      const chooser = view.players[player].name;
+      if (type === 'portal') {
+        return choosing ? 'Choose your Portal exit.' : `${chooser} is choosing a Portal exit.`;
+      }
+      const mover = target === this.viewer ? 'you' : view.players[target].name;
+      if (type === 'control') {
+        return choosing ? `Move ${mover}.`
+          : `${chooser} is choosing where to move ${mover} with Mind Control.`;
+      }
+      return choosing ? `Collision. Choose a free neighboring space for ${mover}.`
+        : `${chooser} is choosing where to place ${mover} after the collision.`;
     }
-    const target = view.players[view.choice?.target]?.name ?? '';
-    if (view.choice?.type === 'portal') return 'Select an available portal.';
-    if (view.choice?.type === 'displace') return `Select a free neighboring cell for ${target}.`;
-    if (view.choice?.type === 'control') return `Select a neighboring card for ${target}.`;
     if (view.stage === 'ended') {
       if ((this.match || this.game?.mode === 'solo') && view.winner === this.viewer) return 'You won!';
       return view.winner === null ? 'The game ended in a draw.' : `${view.players[view.winner].name} wins!`;
@@ -356,6 +387,8 @@ class BombastApp extends HTMLElement {
     const syncingAction = this.match && this.acceptedRevision > this.match.revision;
     const status = this.connectionMessage || (syncingAction ? 'Action received. Syncing…' : this.message || instruction);
     const statusMessage = view.choice && status !== instruction ? `${status} ${instruction}` : status;
+    const singleLineChoice = status === instruction && view.choice?.player === this.viewer &&
+      (view.choice.type === 'portal' || view.choice.type === 'control');
     let label = 'Commit move';
     if (view.choice) label = 'Confirm choice';
     if (watching) label = 'Watch next round';
@@ -372,7 +405,7 @@ class BombastApp extends HTMLElement {
     this.screen.innerHTML = `<main class="game${this.tutorial ? ' is-tutorial' : ''}" style="--time-scale:${this.timeScale}">
       <bombast-phase-indicator></bombast-phase-indicator>
       <div class="panels top"></div>
-      ${actionBanner(frame, statusMessage, this.tutorial || statusMessage === NEXT_ROUND_MESSAGE)}
+      ${actionBanner(frame, statusMessage, this.tutorial || statusMessage === NEXT_ROUND_MESSAGE, view, singleLineChoice)}
       <div class="board-wrap"><bombast-board></bombast-board><div class="fx" aria-hidden="true"></div></div>
       <div class="panels bottom"></div>
       <div class="actions"><button class="primary" data-action="${action}" ${canAct ? '' : 'disabled'}>${label}</button>
@@ -622,11 +655,14 @@ class BombastApp extends HTMLElement {
       const view = this.currentView();
       if (view.legal.includes(candidate)) {
         this.selected = candidate;
-        const player = view.players[this.viewer];
-        const extended = !view.choice && distance(player.pos, candidate) > 1;
-        const card = view.board[candidate];
-        this.message = this.tutorial ? '' : `Selected ${coordinates(candidate)}.${extended ? ' This move uses Long Jump.' : ''}`;
-        if (card === 'mine' && !view.choice) this.message += ' Mine. Lose 1 HP.';
+        if (view.choice || this.tutorial) {
+          this.message = '';
+        } else {
+          const player = view.players[this.viewer];
+          const extended = distance(player.pos, candidate) > 1;
+          this.message = `Selected ${coordinates(candidate)}.${extended ? ' This move uses Long Jump.' : ''}`;
+          if (view.board[candidate] === 'mine') this.message += ' Mine. Lose 1 HP.';
+        }
       }
       this.render();
       return;
@@ -644,7 +680,7 @@ class BombastApp extends HTMLElement {
       const count = Number(this.querySelector('#count').value);
       const mode = this.querySelector('#mode').value;
       if (MULTIPLAYER && mode === 'multi') await this.connectMultiplayer('create', {count, name: this.playerName}, button);
-      else this.load(startLocal({count, mode, playerName: this.playerName}));
+      else this.load(startLocal({count, mode, playerName: this.playerName, botLevel: this.querySelector('#bot-level').value}));
       return;
     }
     if (action === 'tutorial') {
@@ -736,7 +772,9 @@ class BombastApp extends HTMLElement {
       try { this.developer.action(action, this); }
       catch (error) { this.developer.notice(error.message); }
     } else if (action === 'rematch' && this.game) {
-      this.load(startLocal({count:this.game.state.players.length, mode:this.game.mode, playerName:this.playerName}));
+      this.load(startLocal({
+        count: this.game.state.players.length, mode: this.game.mode, playerName: this.playerName, botLevel: this.game.botLevel,
+      }));
     } else if (action === 'play') {
       if (this.match) await this.playMultiplayer();
       else this.play();
