@@ -1,5 +1,5 @@
 import {
-  CARDS, clockwiseFrom, isCell, legalMoves, living, refill, rollPriority, startPlanning,
+  CARDS, clockwiseFrom, discardHeld, isCell, legalMoves, living, refill, rollPriority, startPlanning,
 } from './game-state.js';
 import {playCard, resolveCardChoice} from './card-effects.js';
 import {revealMoves, resolveMovement} from './movement.js';
@@ -57,6 +57,44 @@ function advance(state, events) {
     const player = state.players[state.queue.shift()];
     if (CARDS[state.board[player.pos]]?.phase === state.phase) playCard(state, player, events);
   }
+}
+
+export function eliminateDisconnected(input, ids) {
+  const state = structuredClone(input);
+  const events = [];
+  const removed = new Set(ids);
+  for (const player of living(state)) {
+    if (!removed.has(player.id)) continue;
+    player.hp = 0;
+    discardHeld(state, player);
+    state.commits[player.id] = null;
+    events.push({type: 'eliminate', player: player.id, reason: 'disconnect'});
+  }
+  if (!events.length || checkWinner(state, events)) return {state, events};
+  state.queue = state.queue.filter(id => !removed.has(id));
+  const choice = state.choice;
+  if (state.movement) {
+    const {positions, returning, displaced} = state.movement;
+    for (const id of removed) positions[id] = null;
+    state.movement.returning = returning.filter(id => !removed.has(id));
+    state.movement.displaced = displaced.filter(({target, winner}) => {
+      if (removed.has(target)) return false;
+      if (!removed.has(winner)) return true;
+      state.movement.returning.push(target);
+      return false;
+    });
+  }
+  if (choice && (removed.has(choice.player) || removed.has(choice.target))) {
+    state.choice = null;
+    if (choice.type === 'displace' && !removed.has(choice.target)) {
+      state.movement.returning.push(choice.target);
+    }
+  }
+  if (state.stage === 'planning' && living(state).every(player => state.commits[player.id] !== null)) {
+    revealMoves(state, events);
+  }
+  if (!state.choice) advance(state, events);
+  return {state, events};
 }
 
 export function applyAction(input, action) {

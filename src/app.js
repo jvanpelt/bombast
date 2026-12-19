@@ -42,6 +42,7 @@ class BombastApp extends HTMLElement {
   playbackAckTimer = null;
   connectionMessage = '';
   startingLobby = false;
+  lobbyPresence = null;
   lobbyMessage = '';
   sending = false;
   acceptedRevision = 0;
@@ -463,6 +464,7 @@ class BombastApp extends HTMLElement {
       panel.draw(player, view.stage === 'planning' && view.ready[id], !frame && id === viewer && !ended,
         ended && view.winner === id, id === acting);
     }
+    this.renderMatchPresence();
     const announcement = frame
       ? frame.spoken ?? [frame.title, frame.detail].filter(Boolean).join('. ')
       : statusMessage;
@@ -508,6 +510,11 @@ class BombastApp extends HTMLElement {
         this.connectionMessage = message;
         this.recordMultiplayer('feed-status', {status: code ?? (message ? 'connecting' : 'current')});
         if (!this.playback) this.render();
+      }, seats => {
+        if (this.multiplayer !== connection) return;
+        this.lobbyPresence = seats && new Set(seats);
+        if (this.match?.status === 'waiting') this.renderWaiting();
+        else this.renderMatchPresence();
       });
     } catch (error) {
       if (generation === this.generation) {
@@ -532,6 +539,7 @@ class BombastApp extends HTMLElement {
     this.matchLog = [];
     this.connectionMessage = '';
     this.startingLobby = false;
+    this.lobbyPresence = null;
     this.lobbyMessage = '';
     this.sending = false;
     this.acceptedRevision = 0;
@@ -541,11 +549,13 @@ class BombastApp extends HTMLElement {
     const {players, count, openLobby, seat} = this.match;
     const {joinCode} = this.multiplayer;
     const focused = document.activeElement?.dataset.action;
-    const canStart = players.length > 1 && !this.startingLobby;
+    const hasGuest = players.some((_, index) => index > 0 && this.playerConnected(index) !== false);
+    const canStart = hasGuest && !this.startingLobby;
     this.screen.innerHTML = `<main class="home"><div class="menu">
       <h2>Waiting for players</h2>
       <p role="status">${players.length} of ${count} players joined</p>
-      <ul class="match-roster">${players.map(name => `<li>${escape(name)}</li>`).join('')}</ul>
+      <ul class="match-roster">${players.map((name, index) => `<li>${escape(name)}
+        <span class="lobby-connection" data-seat="${index}" aria-live="polite"></span></li>`).join('')}</ul>
       ${joinCode ? `<label for="match-code">Invite code</label>
         <input id="match-code" readonly value="${escape(joinCode)}">
         <button data-action="copy-code">Copy invite code</button>` : ''}
@@ -554,7 +564,31 @@ class BombastApp extends HTMLElement {
       <button data-action="home">Home</button>
       <p class="home-notice" role="status">${escape(this.lobbyMessage || this.connectionMessage)}</p>
     </div></main>`;
+    this.renderLobbyPresence();
     if (focused) this.focusAfter(`[data-action="${focused}"]`, null);
+  }
+
+  renderLobbyPresence() {
+    for (const status of this.screen.querySelectorAll('.lobby-connection')) {
+      const connected = this.playerConnected(Number(status.dataset.seat));
+      const label = connected === undefined ? '' : connected ? 'Connected' : 'Reconnecting';
+      if (status.textContent !== label) status.textContent = label;
+    }
+  }
+
+  playerConnected(seat) {
+    const id = this.match?.presenceIds?.[seat];
+    return id === undefined ? undefined : this.lobbyPresence?.has(id);
+  }
+
+  renderMatchPresence() {
+    for (const status of this.screen.querySelectorAll('bombast-player-panel .presence-state')) {
+      const seat = Number(status.closest('bombast-player-panel').dataset.seat);
+      const alive = this.match?.status === 'playing' && this.match.view.players[seat]?.hp;
+      const label = alive && this.playerConnected(seat) === false ? 'Reconnecting' : status.dataset.state;
+      if (status.textContent !== label) status.textContent = label;
+      status.hidden = !label;
+    }
   }
 
   async startMultiplayerLobby() {

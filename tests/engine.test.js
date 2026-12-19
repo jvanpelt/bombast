@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CARDS, applyAction, legalMoves, newGame, publicView} from '../src/engine.js';
+import {CARDS, applyAction, eliminateDisconnected, legalMoves, newGame, publicView} from '../src/engine.js';
 import {botDecision, BOT_LEVELS} from '../src/bots.js';
 import {decodeSave} from '../src/save-format.js';
 import {playLocal, startLocal} from '../src/local-game.js';
@@ -132,6 +132,17 @@ test('portals reserve occupied entries and choose exits sequentially after categ
     assert.deepEqual(state.players.map(p => p.pos), [exits.length === 2 ? 21 : 0, exits.length ? 20 : 6]);
     assert.equal(state.round, 2);
   }
+});
+
+test('disconnect elimination clears a pending Portal choice and advances the surviving players', () => {
+  const {state} = round(scenario([0, 6, 48], {0: 'portal', 20: 'portal'}));
+  assert.equal(state.choice.player, 0);
+  const result = eliminateDisconnected(state, [0]);
+  assert.equal(result.state.players[0].hp, 0);
+  assert.equal(result.state.choice, null);
+  assert.equal(result.state.round, 2);
+  assert.equal(result.state.stage, 'planning');
+  assert.ok(result.events.some(event => event.type === 'round'));
 });
 
 test('original round one: Health, Portal, Mind Control, Cluster Bomb, then Mine', () => {

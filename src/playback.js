@@ -31,7 +31,7 @@ function applyToDisplay(display, event) {
     }
     case 'damage': player.hp -= event.amount; break;
     case 'heal': player.hp += event.amount; break;
-    case 'eliminate': player.held = []; break;
+    case 'eliminate': player.hp = 0; player.held = []; break;
     case 'disarm': target.held = []; break;
     case 'skip': display.board[player.pos] = null; break;
     case 'freeze':
@@ -54,7 +54,7 @@ function resultText(event, players) {
     case 'damage': return `${player} −${event.amount} HP`;
     case 'heal': return `${player} +${event.amount} HP`;
     case 'block': return `${player} blocked with Shield`;
-    case 'eliminate': return `${player} eliminated`;
+    case 'eliminate': return event.reason === 'disconnect' ? `${player} disconnected` : `${player} eliminated`;
     case 'hold': return `${CARDS[event.card].name} ready`;
     case 'consume': return event.card === 'rage' ? 'Rage used' : '';
     case 'choice':

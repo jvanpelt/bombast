@@ -10,3 +10,4 @@ docs/LOCAL-SOURCES.md
 /firebase/functions/.secret.local
 firebase-debug*.log
 firestore-debug.log
+database-debug.log

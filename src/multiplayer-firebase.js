@@ -40,7 +40,7 @@ export async function openFirebaseMatch(action, input) {
   const joinCode = latest.joinCode ?? priorInvite.joinCode;
   const updates = spectating ? collection(db, 'spectatorFeeds', latest.id, 'updates')
     : collection(db, 'matchFeeds', user.uid, 'matches', latest.id, 'updates');
-  const seen = saved.seen(latest.id) ??
+  const seen = latest.status === 'waiting' ? null : saved.seen(latest.id) ??
     (latest.playback?.pending.includes(latest.seat) ? latest.playback.revision - 1 : null);
   const catchingUp = seen !== null && seen < latest.revision;
   const match = catchingUp ? (await getDocFromServer(doc(updates, String(seen)))).data() : latest;
@@ -54,13 +54,27 @@ export async function openFirebaseMatch(action, input) {
     catchingUp,
     remember() { saved.saveLast(latest, {joinCode}); },
     finish(revision) { saved.finish(latest.id, revision); },
-    watch(publish, connectionChanged) {
+    watch(publish, connectionChanged, presenceChanged) {
       let current = match;
       let knownRevision = latest.revision;
       let feedUnavailable = false;
       let closed = false;
       let checking = false;
       let timer;
+      let closePresence;
+
+      if (latest.status !== 'ended' && config.databaseURL) {
+        void Promise.all([
+          import('./lobby-presence.js'),
+          callMatch({operation: 'lobby-presence', matchId: latest.id, spectator: spectating}),
+        ]).then(([{watchLobbyPresence}, {data}]) => {
+          if (!closed && current.status !== 'ended' && data.enabled) {
+            closePresence = watchLobbyPresence(app, emulator, latest.id, data.presenceId, presenceChanged, () => {
+              if (!closed && current.status === 'waiting') connectionChanged('Your lobby seat was released. Join again with the same code.');
+            });
+          }
+        }).catch(() => { if (!closed) presenceChanged(null); });
+      }
 
       function needsUpdates() {
         const {seat, view, playback} = current;
@@ -75,6 +89,10 @@ export async function openFirebaseMatch(action, input) {
         knownRevision = Math.max(knownRevision, update.revision);
         if (update.revision !== current.revision + 1) return;
         current = update;
+        if (current.status === 'ended' && closePresence) {
+          closePresence();
+          closePresence = undefined;
+        }
         publish(browserRevision(update, transport));
       }
 
@@ -131,6 +149,7 @@ export async function openFirebaseMatch(action, input) {
       closeWatch = () => {
         closed = true;
         clearTimeout(timer);
+        closePresence?.();
         unsubscribe();
         document.removeEventListener('visibilitychange', onVisibility);
       };

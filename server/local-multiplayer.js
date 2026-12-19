@@ -1,6 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import {createMatchService, MatchError, matchView} from './match-service.js';
+import {expiredConnections, REJOIN_WINDOW_MS} from './match-presence.js';
 
 const STATUS = {'invalid-argument': 400, 'unauthenticated': 401, 'not-found': 404, 'failed-precondition': 409};
 
@@ -33,6 +34,8 @@ export function localMultiplayer() {
       const sessions = new Map();
       const spectators = new Map();
       const changes = new EventEmitter();
+      const lobbyConnections = new Map();
+      const disconnections = new Map();
       const service = createMatchService({
         create(id, match) {
           if (invites.has(match.joinDigest)) throw Error('Duplicate join code.');
@@ -60,8 +63,52 @@ export function localMultiplayer() {
         },
       });
 
-      async function watch(uid, id, after, spectator, response) {
-        const {seat} = await service.read(uid, id, spectator);
+      function watchLobbyPresence(id, presenceId, response) {
+        const event = `presence:${id}`;
+        const seats = lobbyConnections.get(id) ?? new Map();
+        lobbyConnections.set(id, seats);
+        const send = () => {
+          if (!response.destroyed) response.write(`${JSON.stringify({activeSeats: [...seats.keys()]})}\n`);
+        };
+        changes.on(event, send);
+        response.once('close', () => {
+          changes.off(event, send);
+          if (!presenceId || lobbyConnections.get(id) !== seats) return;
+          const remaining = seats.get(presenceId) - 1;
+          if (remaining) seats.set(presenceId, remaining);
+          else {
+            seats.delete(presenceId);
+            changes.emit(event);
+            const current = matches.get(id).at(-1);
+            if (!current.state) {
+              void service.handleDisconnects(id, new Set([presenceId]), new Set(seats.keys()), false);
+            } else if (current.state.stage !== 'ended') {
+              const lost = disconnections.get(id) ?? new Map();
+              disconnections.set(id, lost);
+              lost.set(presenceId, Date.now());
+              const timer = setTimeout(() => {
+                void service.handleDisconnects(id, expiredConnections(lost, Date.now()), new Set(seats.keys()), true);
+              }, REJOIN_WINDOW_MS);
+              timer.unref();
+            }
+          }
+        });
+        if (!presenceId) send();
+        else {
+          const previous = seats.get(presenceId) ?? 0;
+          seats.set(presenceId, previous + 1);
+          if (previous) send();
+          else changes.emit(event);
+          const lost = disconnections.get(id);
+          if (lost) {
+            lost.delete(presenceId);
+            void service.handleDisconnects(id, expiredConnections(lost, Date.now()), new Set(seats.keys()), true);
+          }
+        }
+      }
+
+      async function watch(uid, id, after, spectator, presence, response) {
+        const {seat, presenceIds, status} = await service.read(uid, id, spectator);
         if (response.destroyed) return;
         response.writeHead(200, {
           'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -72,14 +119,16 @@ export function localMultiplayer() {
           if (response.destroyed) return;
           for (const match of matches.get(id).slice(lastRevision + 1)) {
             lastRevision = match.revision;
-            if (spectator ? match.spectatorFeed : match.members[seat]) {
-              response.write(`${JSON.stringify(matchView(id, match, seat))}\n`);
+            const currentSeat = spectator ? null : match.members.findIndex(member => member.uid === uid);
+            if (spectator ? match.spectatorFeed : currentSeat >= 0) {
+              response.write(`${JSON.stringify(matchView(id, match, currentSeat))}\n`);
             }
           }
         };
         changes.on(id, send);
         response.once('close', () => changes.off(id, send));
         send();
+        if (presence && presenceIds && status !== 'ended') watchLobbyPresence(id, presenceIds[seat], response);
       }
 
       server.middlewares.use('/__bombast', async (request, response) => {
@@ -102,22 +151,23 @@ export function localMultiplayer() {
           if (method === 'GET' && route === 'watch') {
             const after = Number(url.searchParams.get('after') ?? -1);
             if (!Number.isSafeInteger(after) || after < -1) throw new MatchError('invalid-argument', 'Invalid revision.');
-            return await watch(uid, id, after, spectator, response);
+            return await watch(uid, id, after, spectator, url.searchParams.get('presence') === 'true', response);
           }
           if (method === 'GET' && route === 'read') {
             const match = await service.read(uid, id, spectator);
             if (!url.searchParams.has('revision')) return reply(response, 200, match);
             const historical = matches.get(id)[Number(url.searchParams.get('revision'))];
-            if (!(spectator ? historical?.spectatorFeed : historical?.members?.[match.seat])) {
+            const historicalSeat = spectator ? null : historical?.members.findIndex(member => member.uid === uid);
+            if (!(spectator ? historical?.spectatorFeed : historicalSeat >= 0)) {
               throw new MatchError('not-found', 'Match revision not found.');
             }
-            return reply(response, 200, matchView(id, historical, match.seat));
+            return reply(response, 200, matchView(id, historical, historicalSeat));
           }
           if (method === 'POST') {
             const body = await jsonBody(request);
             if (route === 'create') return reply(response, 201, await service.create(uid, body.name, body.count, body.syncPlayback));
             if (route === 'join') return reply(response, 200, await service.join(uid, body.code, body.name, body.syncPlayback));
-            if (route === 'start') return reply(response, 200, await service.start(uid, id));
+            if (route === 'start') return reply(response, 200, await service.start(uid, id, new Set(lobbyConnections.get(id)?.keys())));
             if (route === 'spectate') return reply(response, 200, await service.spectate(uid, body.code));
             if (route === 'rename') return reply(response, 200, await service.rename(uid, id, body.name));
             if (route === 'submit') return reply(response, 200, await service.submit(uid, id, body));

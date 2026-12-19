@@ -63,7 +63,7 @@ export async function openMultiplayerPreview(action, data) {
   const latest = await response.json();
   const priorInvite = latest.id === previous.id ? previous : {};
   const joinCode = latest.joinCode ?? priorInvite.joinCode;
-  const seen = saved.seen(latest.id) ??
+  const seen = latest.status === 'waiting' ? null : saved.seen(latest.id) ??
     (latest.playback?.pending.includes(latest.seat) ? latest.playback.revision - 1 : null);
   const catchingUp = seen !== null && seen < latest.revision;
   const match = catchingUp
@@ -76,13 +76,18 @@ export async function openMultiplayerPreview(action, data) {
     catchingUp,
     remember() { saved.saveLast(latest, {token, joinCode}); },
     finish(revision) { saved.finish(latest.id, revision); },
-    async watch(publish, connectionChanged) {
+    async watch(publish, connectionChanged, presenceChanged) {
       let revision = match.revision;
       while (!controller.signal.aborted) {
         try {
-          const updates = await request(`watch/${match.id}?after=${revision}${spectatorQuery}`, {token, signal: controller.signal});
+          const updates = await request(`watch/${match.id}?after=${revision}&presence=true${spectatorQuery}`,
+            {token, signal: controller.signal});
           if (revision >= latest.revision) connectionChanged('');
           await streamMatches(updates, update => {
+            if (update.activeSeats) {
+              presenceChanged(update.activeSeats);
+              return;
+            }
             revision = update.revision;
             publish(update);
             if (revision >= latest.revision) connectionChanged('');
@@ -90,11 +95,13 @@ export async function openMultiplayerPreview(action, data) {
         } catch (error) {
           if (controller.signal.aborted) return;
           if (error instanceof PreviewError) {
+            presenceChanged(null);
             connectionChanged(error.message, error.status);
             return;
           }
         }
         if (controller.signal.aborted) return;
+        presenceChanged(null);
         connectionChanged('Reconnecting to the local server…');
         await new Promise(resolve => setTimeout(resolve, 1000));
       }

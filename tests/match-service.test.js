@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createFirestoreMatchStore} from '../server/firestore-match-store.js';
 import {createMatchService} from '../server/match-service.js';
+import {expiredConnections, presenceFromSnapshot} from '../server/match-presence.js';
 import {buildPlayback} from '../src/playback.js';
 import {formatInviteEntry, inviteInput, matchCommand} from '../src/multiplayer-client.js';
 
@@ -48,6 +49,70 @@ async function start(service, syncPlayback = false) {
 }
 
 const commit = (id, cell, round = 1) => ({id, type: 'commit', cell, round});
+
+test('presence waits for the last tab and measures the reconnect window from its disconnect', () => {
+  const {connected, disconnected} = presenceFromSnapshot({
+    host: {old: 100, open: true}, guest: {old: 100, last: 200},
+  });
+  assert.deepEqual(connected, new Set(['host']));
+  assert.deepEqual(expiredConnections(disconnected, 90_199), new Set());
+  assert.deepEqual(expiredConnections(disconnected, 90_200), new Set(['guest']));
+});
+
+test('an open lobby removes the disconnected guest and retains the host and remaining seat identities', async () => {
+  const {service} = fixture();
+  const {id, joinCode} = await service.create('host');
+  const first = await service.join('first', joinCode);
+  const second = await service.join('second', joinCode);
+  await service.handleDisconnects(id, new Set([first.presenceIds[0], first.presenceIds[1]]), new Set(), false);
+  const remaining = await service.read('second', id);
+  assert.equal(remaining.seat, 1);
+  assert.deepEqual(remaining.presenceIds, [first.presenceIds[0], second.presenceIds[2]]);
+  await assert.rejects(service.read('first', id), {code: 'not-found'});
+  const rejoined = await service.join('first', joinCode);
+  assert.notEqual(rejoined.presenceIds[2], first.presenceIds[1]);
+  const started = await service.start('host', id, new Set([second.presenceIds[2]]));
+  assert.deepEqual(started.presenceIds, remaining.presenceIds);
+});
+
+test('a disconnect deadline resumes a blocked four-player round and releases playback after elimination', async () => {
+  const {service} = fixture();
+  const {id, joinCode} = await service.create('host', 'Host', undefined, true);
+  for (const uid of ['one', 'two', 'three']) await service.join(uid, joinCode, uid, true);
+  const {presenceIds} = await service.start('host', id);
+  const connected = new Set(presenceIds.slice(0, 3));
+  await service.submit('host', id, commit('host-stays', 0));
+  await service.submit('one', id, commit('one-stays', 48));
+  await service.submit('two', id, commit('two-stays', 6));
+  await service.handleDisconnects(id, new Set([presenceIds[3]]), connected, true);
+  const resumed = await service.read('host', id);
+  assert.equal(resumed.view.players[3].hp, 0);
+  assert.equal(resumed.view.round, 2);
+  assert.deepEqual(resumed.playback.pending, [0, 1, 2]);
+  assert.deepEqual(resumed.events[0], {type: 'eliminate', player: 3, reason: 'disconnect'});
+  await service.handleDisconnects(id, new Set([presenceIds[3]]), connected, true);
+  assert.equal((await service.read('host', id)).revision, resumed.revision);
+  await service.handleDisconnects(id, new Set([presenceIds[2]]), connected, true);
+  assert.deepEqual((await service.read('host', id)).playback.pending, [0, 1]);
+});
+
+test('a live disconnect awards the only remaining player and abandonment leaves no winner', async () => {
+  const {service} = fixture();
+  for (const bothDisconnect of [false, true]) {
+    const {id, joinCode} = await service.create('host');
+    await service.join('guest', joinCode);
+    const {presenceIds} = await service.start('host', id);
+    const connected = new Set(bothDisconnect ? [] : [presenceIds[0]]);
+    await service.handleDisconnects(id, new Set([presenceIds[1]]), connected, true);
+    if (bothDisconnect) {
+      assert.equal((await service.read('host', id)).status, 'playing');
+      await service.handleDisconnects(id, new Set(presenceIds), connected, true);
+    }
+    const result = await service.read('host', id);
+    assert.equal(result.status, 'ended');
+    assert.equal(result.view.winner, bothDisconnect ? null : 0);
+  }
+});
 
 test('Firestore revisions publish each seat’s own move without publishing hidden state', async () => {
   const {db, service, store} = fixture();

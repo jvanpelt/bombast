@@ -1,5 +1,5 @@
 import {createHash, randomBytes, randomInt} from 'node:crypto';
-import {applyAction, newGame} from '../src/engine.js';
+import {applyAction, eliminateDisconnected, newGame} from '../src/engine.js';
 import {isCell} from '../src/game-state.js';
 import {localView} from '../src/local-game.js';
 import {MAX_PLAYER_NAME_LENGTH} from '../src/preferences.js';
@@ -77,6 +77,7 @@ export function matchView(id, match, seat) {
     id, seat, revision,
     count: match.count ?? DEFAULT_PLAYER_COUNT,
     ...(match.openLobby && {openLobby: true}),
+    ...(match.members.every(member => member.presenceId) && {presenceIds: match.members.map(member => member.presenceId)}),
     status: view?.stage === 'ended' ? 'ended' : state ? 'playing' : 'waiting',
     players: match.members.map(({name}) => name),
     ownCommit: state?.commits[seat] ?? null,
@@ -115,7 +116,8 @@ export function createMatchService(store, {now = Date.now} = {}) {
       if (!openLobby && ![2, 3, 4].includes(count)) {
         throw new MatchError('invalid-argument', 'Choose two, three, or four players.');
       }
-      const member = {uid, name: playerName(name, 0), lastAction: null, syncPlayback: syncPlayback === true};
+      const member = {uid, name: playerName(name, 0), lastAction: null, syncPlayback: syncPlayback === true,
+        ...(openLobby && {presenceId: randomBytes(16).toString('hex')})};
       const id = randomBytes(16).toString('hex');
       const token = randomBytes(24).toString('hex');
       const joinCode = Array.from({length: 12}, () => JOIN_ALPHABET[randomInt(JOIN_ALPHABET.length)]).join('');
@@ -150,6 +152,7 @@ export function createMatchService(store, {now = Date.now} = {}) {
         const nextSeat = match.members.length;
         const members = [...match.members, {
           uid, name: playerName(name, nextSeat), lastAction: null, syncPlayback: syncPlayback === true,
+          ...(match.members[0].presenceId && {presenceId: randomBytes(16).toString('hex')}),
         }];
         const state = !match.openLobby && members.length === count ? startBoard(members, randomKey) : null;
         const next = {...match, members, state, revision: match.revision + 1};
@@ -157,7 +160,7 @@ export function createMatchService(store, {now = Date.now} = {}) {
       });
     },
 
-    async start(uid, id) {
+    async start(uid, id, connected) {
       requireIdentity(uid);
       requireMatchId(id);
       const randomKey = randomBytes(32).toString('hex');
@@ -165,12 +168,39 @@ export function createMatchService(store, {now = Date.now} = {}) {
         if (memberSeat(match, uid) !== 0) throw new MatchError('failed-precondition', 'Only the host can start the game.');
         if (match.state) return {value: matchView(id, match, 0)};
         if (!match.openLobby) throw new MatchError('failed-precondition', 'Wait for all players to join.');
-        if (match.members.length < 2) throw new MatchError('failed-precondition', 'At least two players are needed to start.');
+        const members = connected && match.members[0].presenceId
+          ? match.members.filter((member, seat) => seat === 0 || connected.has(member.presenceId)) : match.members;
+        if (members.length < 2) throw new MatchError('failed-precondition', connected
+          ? 'Wait for at least one guest to connect before starting.' : 'At least two players are needed to start.');
         const next = {
-          ...match, count: match.members.length, state: startBoard(match.members, randomKey),
+          ...match, members, count: members.length, state: startBoard(members, randomKey),
           revision: match.revision + 1, lastEvents: [],
         };
         return {next, value: matchView(id, next, 0)};
+      });
+    },
+
+    async handleDisconnects(id, disconnected, connected, live) {
+      return store.transact(id, match => {
+        if (!match?.openLobby || Boolean(match.state) !== live || match.state?.stage === 'ended') return {};
+        if (!live) {
+          const members = match.members.filter((member, seat) => seat === 0 || !disconnected.has(member.presenceId));
+          if (members.length !== match.members.length) return {next: {...match, members, revision: match.revision + 1}};
+          return {};
+        }
+        const living = match.state.players.filter(player => player.hp);
+        const lost = living.filter(player => disconnected.has(match.members[player.id].presenceId)).map(player => player.id);
+        if (!lost.length) return {};
+        if (lost.length < living.length && !living.some(player => connected.has(match.members[player.id].presenceId))) return {};
+        const {state, events} = eliminateDisconnected(match.state, lost);
+        const revision = match.revision + 1;
+        let playback = null;
+        if (state.stage !== 'ended' && match.members.every(member => member.syncPlayback)) {
+          const pending = state.round > match.state.round ? state.players.filter(player => player.hp).map(player => player.id)
+            : match.playback?.pending.filter(seat => state.players[seat].hp);
+          if (pending?.length) playback = {revision: state.round > match.state.round ? revision : match.playback.revision, pending};
+        }
+        return {next: {...match, state, playback, revision, lastEvents: events}};
       });
     },
 

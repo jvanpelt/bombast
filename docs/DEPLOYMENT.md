@@ -18,6 +18,10 @@ Deploy both the callable and Firestore rules before publishing the spectator-ena
 
 For emulator testing, run `npm run build:firebase` and then `firebase emulators:exec --project demo-bombast --only auth,firestore,functions 'node firebase/verify-emulator.mjs'`. The demo project exercises the callable and Firestore rules without touching hosted games.
 
+Hosted disconnect handling uses the default Realtime Database instance in Iowa (`us-central1`). Deploy `firebase/database.rules.json` and the match, presence, and deadline functions with `firebase deploy --only database,functions --project bombast-playtest`. Set `BOMBAST_PRESENCE_DATABASE_URL` in `firebase/functions/.env.bombast-playtest` and `databaseURL` in the Pages SDK configuration to the same console URL. Deploy the backend and verify the presence trigger and Cloud Tasks queue before enabling the Pages configuration. The presence function's runtime service account needs permission to enqueue, and the queue's dispatch identity needs permission to invoke the deadline function. Stage the client and backend together for playtesting because a presence-enabled backend starts lobbies with connected guests.
+
+For emulator verification, set `BOMBAST_PRESENCE_DATABASE_URL=https://demo-bombast-default-rtdb.firebaseio.com` and add `database` to the `--only` list above. Set `BOMBAST_VERIFY_DEADLINE=true` to include the full 90-second dispatch in the run. For a Firebase-backed Vite preview, include the same demo URL as `databaseURL` and enable `VITE_BOMBAST_FIREBASE_EMULATOR=true`.
+
 ## iPhone Home Screen
 
 In Safari, open the hosted game and choose **Share → Add to Home Screen**. Turn on **Open as Web App** if shown, then tap **Add**. The manifest requests standalone display. Both the launch URL and icon paths are relative to the site's directory so they work under `/bombast/` and at the root of a domain.

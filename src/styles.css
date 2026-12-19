@@ -21,6 +21,7 @@ bombast-player-panel.active-player{border-color:var(--player)}
 .menu label[hidden] { display: none; }
 .home-notice:empty{display:none}
 .match-roster { margin: 0; padding-left: 1.25rem; }
+.lobby-connection { margin-inline-start: .5em; color: var(--muted); font-size: .85em; }
 .menu #match-code, .menu #join-code, .menu #join-name {
   min-width: 0;
   padding: 9px 10px;

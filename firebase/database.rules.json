@@ -1,0 +1,17 @@
+{
+  "rules": {
+    "lobbyPresence": {
+      "$match": {
+        "seats": {
+          ".read": "auth != null && root.child('lobbyAccess').child($match).child(auth.uid).exists()",
+          "$seat": {
+            "$connection": {
+              ".write": "auth != null && $seat.matches(/^[a-f0-9]{32}$/) && root.child('lobbyAccess').child($match).child(auth.uid).child('presenceId').val() === $seat && newData.exists()",
+              ".validate": "$connection.matches(/^[A-Za-z0-9_-]{20}$/) && ((!data.exists() && newData.val() === true) || newData.val() === now)"
+            }
+          }
+        }
+      }
+    }
+  }
+}

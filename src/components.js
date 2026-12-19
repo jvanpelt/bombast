@@ -177,7 +177,7 @@ class PlayerPanel extends HTMLElement {
     }).join('');
     this.innerHTML = `<div class="player-head">
       <strong><span class="dot"></span><span class="player-name">${escape(player.name)}</span></strong>
-      ${status ? `<small class="player-state">${status}</small>` : ''}
+      <small class="player-state presence-state" data-state="${status}" ${status ? '' : 'hidden'}>${status}</small>
     </div>
     <div class="player-resources">
       <div class="health" role="img" aria-label="${player.hp} of ${MAX_HEALTH} health">${Array.from({length:MAX_HEALTH}, (_, i) =>

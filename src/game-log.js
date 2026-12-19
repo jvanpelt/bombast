@@ -25,7 +25,7 @@ export function describeEvent(event, players) {
     case 'damage': return `${who} lost ${event.amount} HP to ${card}.`;
     case 'heal': return `${who} gained ${event.amount} HP.`;
     case 'block': return `${who} blocked ${card} with Shield.`;
-    case 'eliminate': return `${who} was eliminated.`;
+    case 'eliminate': return event.reason === 'disconnect' ? `${who} disconnected and was eliminated.` : `${who} was eliminated.`;
     case 'control': return `${who} moved ${target} to ${coordinates(event.to)}.`;
     case 'control-stay': return `${target} had no available neighboring card.`;
     case 'disarm': return `${who} disarmed ${target}.`;
