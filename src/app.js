@@ -18,6 +18,9 @@ const DEVELOPMENT = import.meta.env.DEV;
 const FIREBASE_MULTIPLAYER = !!import.meta.env.VITE_BOMBAST_FIREBASE_CONFIG;
 const MULTIPLAYER = DEVELOPMENT || FIREBASE_MULTIPLAYER;
 const NEXT_ROUND_MESSAGE = 'Next round! Select your move.';
+const brandMark = `<svg viewBox="20 18 132 125" role="img" aria-label="Bombast!" focusable="false">
+  <use href="${import.meta.env.BASE_URL}icons/bombast.svg#bombast-mark"></use>
+</svg>`;
 const menuButton = (disabled = false) => `<button data-action="menu" aria-haspopup="dialog" aria-controls="game-menu"
   ${disabled ? 'disabled' : ''}>Menu</button>`;
 
@@ -195,11 +198,7 @@ class BombastApp extends HTMLElement {
     }
     this.screen.innerHTML = `<main class="home">
       <div class="brand">
-        <h1>
-          <svg viewBox="20 18 132 125" role="img" aria-label="Bombast!" focusable="false">
-            <use href="${import.meta.env.BASE_URL}icons/bombast.svg#bombast-mark"></use>
-          </svg>
-        </h1>
+        <h1>${brandMark}</h1>
       </div>
       <div class="menu">
         <label>Mode <select id="mode"><option value="solo">Single player</option><option value="pass">Pass &amp; play</option>
@@ -403,6 +402,7 @@ class BombastApp extends HTMLElement {
     const canAct = !frame && (tutorialDone || ended || (!this.sending && !syncingAction && !this.connectionMessage &&
       (watching || destinationReady)));
     this.screen.innerHTML = `<main class="game${this.tutorial ? ' is-tutorial' : ''}" style="--time-scale:${this.timeScale}">
+      <div class="game-brand" aria-hidden="true">${brandMark}</div>
       <bombast-phase-indicator></bombast-phase-indicator>
       <div class="panels top"></div>
       ${actionBanner(frame, statusMessage, this.tutorial || statusMessage === NEXT_ROUND_MESSAGE, view, singleLineChoice)}
@@ -417,7 +417,7 @@ class BombastApp extends HTMLElement {
       const player = view.players[id];
       if (!player) continue;
       const panel = document.createElement('bombast-player-panel');
-      panel.style.gridColumn = id === 0 || id === 3 ? '1' : '2';
+      panel.dataset.seat = id;
       this.screen.querySelector(id === 0 || id === 2 ? '.top' : '.bottom').append(panel);
       panel.draw(player, view.stage === 'planning' && view.ready[id], !frame && id === viewer && !ended,
         ended && view.winner === id, id === acting);

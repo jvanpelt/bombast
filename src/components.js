@@ -155,8 +155,8 @@ export function actionBanner(frame, status, emphasizeStatus = false, view, singl
   return `<div class="status round-cue ${icons} ${frame.kind === 'card' ? 'card-reveal' : ''}" data-beat="${frame.kind}"
     style="--cue:${card?.color ?? '#f6b04b'}">
     ${player ? `<span class="cue-actor" aria-hidden="true">${cube(player)}</span>` : ''}
-    <div class="cue-copy"><strong class="cue-text${frame.singleLine ? ' single-line' : ''}"${frame.singleLine ? ` title="${escape(copy)}"` : ''}>${escape(copy)}</strong></div>
     ${card ? `<span class="played-card" aria-hidden="true">${icon(frame.card)}</span>` : ''}
+    <div class="cue-copy"><strong class="cue-text${frame.singleLine ? ' single-line' : ''}"${frame.singleLine ? ` title="${escape(copy)}"` : ''}>${escape(copy)}</strong></div>
   </div>`;
 }
 
