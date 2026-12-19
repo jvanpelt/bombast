@@ -121,8 +121,9 @@ class BombastApp extends HTMLElement {
       event.preventDefault();
       const form = event.target;
       const code = inviteInput(form.querySelector('#join-code').value);
-      const name = form.querySelector('#join-name').value;
-      void this.connectMultiplayer('join', {code, name}, form.querySelector('button[type="submit"]'));
+      const button = event.submitter ?? form.querySelector('button[type="submit"]');
+      if (button.value === 'spectate') void this.connectMultiplayer('spectate', {code}, button);
+      else void this.connectMultiplayer('join', {code, name: form.querySelector('#join-name').value}, button);
     });
     this.addEventListener('change', event => {
       if (event.target.id === 'mode') {
@@ -184,13 +185,14 @@ class BombastApp extends HTMLElement {
     if (MULTIPLAYER && (join || this.inviteCode !== null)) {
       this.screen.innerHTML = `<main class="home"><form class="menu" id="join-game">
         <h2>Join multiplayer game</h2>
-        <label for="join-code">Invite code or link</label>
+        <label for="join-code">Invite code</label>
         <input id="join-code" type="text" required autocomplete="off" autocapitalize="characters" spellcheck="false"
           value="${escape(this.inviteCode ?? '')}">
         <label for="join-name">Player name</label>
         <input id="join-name" type="text" autocomplete="nickname" maxlength="${MAX_PLAYER_NAME_LENGTH}"
           value="${escape(this.playerName)}">
         <button class="primary" type="submit">Join game</button>
+        <button type="submit" value="spectate">Join as spectator</button>
         <button type="button" data-action="home">Home</button>
         <p class="home-notice" role="status"></p>
       </form></main>`;
@@ -217,8 +219,11 @@ class BombastApp extends HTMLElement {
   }
 
   get viewer() {
-    return this.match?.seat ?? (this.game.mode === 'solo' ? 0 : nextActor(this.game));
+    if (this.match) return this.match.seat;
+    return this.game.mode === 'solo' ? 0 : nextActor(this.game);
   }
+
+  get spectating() { return this.match?.seat === null; }
 
   get inviteCode() {
     return MULTIPLAYER ? new URLSearchParams(location.hash.slice(1)).get('join') : null;
@@ -339,9 +344,10 @@ class BombastApp extends HTMLElement {
         : `${chooser} is choosing where to place ${mover} after the collision.`;
     }
     if (view.stage === 'ended') {
-      if ((this.match || this.game?.mode === 'solo') && view.winner === this.viewer) return 'You won!';
+      if (!this.spectating && (this.match || this.game?.mode === 'solo') && view.winner === this.viewer) return 'You won!';
       return view.winner === null ? 'The game ended in a draw.' : `${view.players[view.winner].name} wins!`;
     }
+    if (this.spectating) return 'Waiting for players to commit.';
     if ((this.match || this.game?.mode === 'solo') && !view.players[this.viewer]?.hp) {
       return 'You were eliminated. You can watch the remaining players.';
     }
@@ -408,7 +414,7 @@ class BombastApp extends HTMLElement {
       ${actionBanner(frame, statusMessage, this.tutorial || statusMessage === NEXT_ROUND_MESSAGE, view, singleLineChoice)}
       <div class="board-wrap"><bombast-board></bombast-board><div class="fx" aria-hidden="true"></div></div>
       <div class="panels bottom"></div>
-      <div class="actions"><button class="primary" data-action="${action}" ${canAct ? '' : 'disabled'}>${label}</button>
+      <div class="actions">${this.spectating ? '' : `<button class="primary" data-action="${action}" ${canAct ? '' : 'disabled'}>${label}</button>`}
         ${menuButton(Boolean(frame))}</div>
     </main>`;
     this.screen.querySelector('bombast-phase-indicator').draw(view.phase);
@@ -439,7 +445,8 @@ class BombastApp extends HTMLElement {
     if (!MULTIPLAYER || button.disabled) return;
     const generation = ++this.generation;
     const notice = this.screen.querySelector('.home-notice');
-    button.disabled = true;
+    const buttons = button.form?.id === 'join-game' ? button.form.querySelectorAll('button[type="submit"]') : [button];
+    for (const control of buttons) control.disabled = true;
     notice.textContent = 'Connecting…';
     try {
       const openMatch = FIREBASE_MULTIPLAYER
@@ -470,10 +477,10 @@ class BombastApp extends HTMLElement {
     } catch (error) {
       if (generation === this.generation) {
         const message = error.message.replace(/\s*\[\d{3}\]$/, '');
-        notice.textContent = action === 'join' && ['Invite unavailable.', 'Not Found', ''].includes(message)
+        notice.textContent = (action === 'join' || action === 'spectate') && ['Invite unavailable.', 'Not Found', ''].includes(message)
           ? 'Invite not found. Check the code or ask the host for a fresh invite.'
           : message;
-        button.disabled = false;
+        for (const control of buttons) control.disabled = false;
       }
     }
   }
@@ -494,7 +501,7 @@ class BombastApp extends HTMLElement {
 
   renderWaiting() {
     const {players, count} = this.match;
-    const {invite, joinCode} = this.multiplayer;
+    const {joinCode} = this.multiplayer;
     const focused = document.activeElement?.dataset.action;
     this.screen.innerHTML = `<main class="home"><div class="menu">
       <h2>Waiting for players</h2>
@@ -503,9 +510,6 @@ class BombastApp extends HTMLElement {
       ${joinCode ? `<label for="match-code">Invite code</label>
         <input id="match-code" readonly value="${escape(joinCode)}">
         <button data-action="copy-code">Copy invite code</button>` : ''}
-      ${invite ? `<label for="match-invite">Invite link</label>
-        <input id="match-invite" readonly value="${escape(invite)}">
-        <button class="primary" data-action="copy-invite">Copy invite link</button>` : ''}
       <button data-action="home">Home</button>
       <p class="home-notice" role="status">${escape(this.connectionMessage)}</p>
     </div></main>`;
@@ -517,7 +521,7 @@ class BombastApp extends HTMLElement {
     if (latest && match.revision <= latest.revision) return;
     const {view} = match;
     this.recordMultiplayer('revision-received', {
-      seat: match.seat + 1, revision: match.revision, round: view?.round, stage: view?.stage ?? match.status,
+      seat: match.seat === null ? null : match.seat + 1, revision: match.revision, round: view?.round, stage: view?.stage ?? match.status,
       choice: view?.choice?.type, choiceSeat: view?.choice ? view.choice.player + 1 : undefined,
       publishedAt: match.publishedAt,
       transport: match.transport,
@@ -570,7 +574,7 @@ class BombastApp extends HTMLElement {
   async acknowledgePlayback() {
     const connection = this.multiplayer;
     const roundEnd = this.match?.playback;
-    if (!roundEnd?.pending.includes(this.match.seat) || this.playback || document.hidden ||
+    if (!connection?.acknowledgePlayback || !roundEnd?.pending.includes(this.match.seat) || this.playback || document.hidden ||
         this.playbackAck === roundEnd.revision || this.playbackAckTimer !== null) return;
     this.playbackAck = roundEnd.revision;
     this.recordMultiplayer('playback-confirmation-sent');
@@ -599,7 +603,7 @@ class BombastApp extends HTMLElement {
   async copyMultiplayerLog() {
     const feedback = this.gameMenu.querySelector('.multiplayer-feedback');
     const field = this.gameMenu.querySelector('.multiplayer-log');
-    const report = JSON.stringify({version, seat: this.match.seat + 1, events: this.multiplayerLog}, null, 2);
+    const report = JSON.stringify({version, seat: this.spectating ? null : this.match.seat + 1, events: this.multiplayerLog}, null, 2);
     feedback.hidden = false;
     try {
       await navigator.clipboard.writeText(report);
@@ -614,10 +618,10 @@ class BombastApp extends HTMLElement {
   }
 
   async playMultiplayer() {
-    const view = this.match.view;
-    if (this.sending || this.acceptedRevision > this.match.revision ||
-        this.connectionMessage || !view.legal.includes(this.selected)) return;
     const connection = this.multiplayer;
+    const view = this.match?.view;
+    if (!connection?.play || !view || this.sending || this.acceptedRevision > this.match.revision ||
+        this.connectionMessage || !view.legal.includes(this.selected)) return;
     const action = view.choice ? 'choose' : 'commit';
     const revision = this.match.revision;
     this.recordMultiplayer('action-sent', {action});
@@ -645,6 +649,7 @@ class BombastApp extends HTMLElement {
 
   async clicked(event) {
     const cell = event.target.closest('[data-cell]');
+    if (cell && this.spectating) return;
     if (cell && this.devDialog?.open && this.devDialog.contains(cell)) {
       this.developer.selectCell(Number(cell.dataset.cell), this, cell);
       return;
@@ -697,18 +702,16 @@ class BombastApp extends HTMLElement {
       await this.connectMultiplayer('resume', undefined, button);
       return;
     }
-    if (MULTIPLAYER && (action === 'copy-invite' || action === 'copy-code')) {
-      const copyingCode = action === 'copy-code';
-      const input = this.screen.querySelector(copyingCode ? '#match-code' : '#match-invite');
-      const kind = copyingCode ? 'code' : 'link';
+    if (MULTIPLAYER && action === 'copy-code') {
+      const input = this.screen.querySelector('#match-code');
       if (!input) return;
       const notice = this.screen.querySelector('.home-notice');
       try {
         await navigator.clipboard.writeText(input.value);
-        notice.textContent = `Invite ${kind} copied.`;
+        notice.textContent = 'Invite code copied.';
       } catch {
         input.select();
-        notice.textContent = `Copy the selected ${kind}.`;
+        notice.textContent = 'Copy the selected code.';
       }
       return;
     }

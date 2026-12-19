@@ -4,5 +4,9 @@ service cloud.firestore {
     match /matchFeeds/{uid}/matches/{matchId}/updates/{revision} {
       allow get, list: if request.auth != null && request.auth.uid == uid;
     }
+    match /spectatorFeeds/{matchId}/updates/{revision} {
+      allow get, list: if request.auth != null &&
+        exists(/databases/$(database)/documents/spectatorFeeds/$(matchId)/viewers/$(request.auth.uid));
+    }
   }
 }

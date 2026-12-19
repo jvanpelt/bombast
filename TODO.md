@@ -6,10 +6,10 @@
 - [x] Replay unseen multiplayer actions in order on resume. Remember the last completed playback revision in the player's browser.
 - [ ] Test async catch-up on separate devices. Cover reopening after one or more rounds, reconnecting during playback, and pausing for a Portal, Mind Control, or placement choice before continuing.
 - [ ] Let the host create a multiplayer lobby without choosing a player count. Up to three guests can join. Once at least one guest has joined, the host clicks **Start game** to begin with the players present.
-- [ ] Hide the invite-link option for now and make join codes the only visible invitation method.
+- [x] Make join codes the only visible invitation method.
 - [ ] Generate join codes with letters only so they’re easier to enter.
 - [ ] Playtest private live matches with two to four players. Check invite links and manual codes, near-simultaneous commits, move privacy before reveal, rejoining mid-round, and consistent results across devices.
-- [ ] Add a view-only mode for a TV or shared display. Show the public board and game playback while players use their phones as controllers. Support spectators without assigning them player seats.
+- [x] Add a view-only mode for a TV or shared display. Show the public board and game playback while players use their phones as controllers. Support spectators without assigning them player seats.
 - [ ] Explore a desktop-sized version for up to 12 players. Decide whether it belongs in the same app or a separate edition.
 
 ## Home screen

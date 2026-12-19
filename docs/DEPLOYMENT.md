@@ -10,9 +10,11 @@ Test changes on `development` or a feature branch. Merge and push to `main` when
 
 ## Hosted multiplayer beta
 
-GitHub Pages builds Multiplayer when the repository Actions variable `BOMBAST_FIREBASE_CONFIG` contains the Bombast Web app's public Firebase SDK configuration JSON. Start a multiplayer match from the regular game URL, then share the generated match invite with the other players.
+GitHub Pages builds Multiplayer when the repository Actions variable `BOMBAST_FIREBASE_CONFIG` contains the Bombast Web app's public Firebase SDK configuration JSON. Start a multiplayer match from the regular game URL, then share the generated invite code with players and spectators.
 
 The Bombast Playtest project uses anonymous Firebase Authentication and a Firestore database in `us-central1`. Install backend dependencies with `npm ci --prefix firebase/functions`. Build the trusted callable with `npm run build:firebase`. Deploy the callable and Firestore rules with `firebase deploy --only functions,firestore:rules --project bombast-playtest` before enabling the Pages configuration. Deploying Functions requires the project's Blaze plan.
+
+Deploy both the callable and Firestore rules before publishing the spectator-enabled client. The join screen then accepts the regular invitation through **Join as spectator**.
 
 For emulator testing, run `npm run build:firebase` and then `firebase emulators:exec --project demo-bombast --only auth,firestore,functions 'node firebase/verify-emulator.mjs'`. The demo project exercises the callable and Firestore rules without touching hosted games.
 

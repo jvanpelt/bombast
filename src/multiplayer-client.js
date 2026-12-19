@@ -1,10 +1,3 @@
-export function inviteLink(code) {
-  if (!code) return '';
-  const url = new URL(location.href);
-  url.hash = new URLSearchParams({join: code});
-  return url.href;
-}
-
 export function inviteInput(value) {
   const input = value.trim();
   try { return new URLSearchParams(new URL(input).hash.slice(1)).get('join') ?? input; }

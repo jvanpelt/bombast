@@ -1,4 +1,4 @@
-import {inviteLink, matchCommand, matchStorage} from './multiplayer-client.js';
+import {matchCommand, matchStorage} from './multiplayer-client.js';
 
 const STORAGE_KEY = 'bombast-multiplayer-preview';
 
@@ -46,7 +46,9 @@ async function streamMatches(response, publish) {
 }
 
 export async function openMultiplayerPreview(action, data) {
-  const saved = matchStorage(sessionStorage, STORAGE_KEY);
+  const spectating = action === 'spectate';
+  const spectatorQuery = spectating ? '&spectator=true' : '';
+  const saved = matchStorage(sessionStorage, spectating ? `${STORAGE_KEY}-spectator` : STORAGE_KEY);
   const previous = saved.last;
   let token = previous.token;
   let response;
@@ -66,26 +68,25 @@ export async function openMultiplayerPreview(action, data) {
   }
   const latest = await response.json();
   const priorInvite = latest.id === previous.id ? previous : {};
-  const inviteCode = latest.inviteCode ?? priorInvite.inviteCode;
   const joinCode = latest.joinCode ?? priorInvite.joinCode;
   const seen = saved.seen(latest.id) ??
     (latest.playback?.pending.includes(latest.seat) ? latest.playback.revision - 1 : null);
   const catchingUp = seen !== null && seen < latest.revision;
-  const match = catchingUp ? await (await request(`read/${latest.id}?revision=${seen}`, {token})).json() : latest;
+  const match = catchingUp
+    ? await (await request(`read/${latest.id}?revision=${seen}${spectatorQuery}`, {token})).json() : latest;
   const controller = new AbortController();
 
   return {
     match,
-    invite: inviteLink(inviteCode),
     joinCode,
     catchingUp,
-    remember() { saved.saveLast(latest, {token, inviteCode, joinCode}); },
+    remember() { saved.saveLast(latest, {token, joinCode}); },
     finish(revision) { saved.finish(latest.id, revision); },
     async watch(publish, connectionChanged) {
       let revision = match.revision;
       while (!controller.signal.aborted) {
         try {
-          const updates = await request(`watch/${match.id}?after=${revision}`, {token, signal: controller.signal});
+          const updates = await request(`watch/${match.id}?after=${revision}${spectatorQuery}`, {token, signal: controller.signal});
           if (revision >= latest.revision) connectionChanged('');
           await streamMatches(updates, update => {
             revision = update.revision;
@@ -104,13 +105,15 @@ export async function openMultiplayerPreview(action, data) {
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
     },
-    async play(view, cell) {
-      const response = await request(`submit/${match.id}`, {token, data: matchCommand(view, cell), signal: controller.signal});
-      return (await response.json()).revision;
-    },
-    async acknowledgePlayback(revision) {
-      await request(`finish-playback/${match.id}`, {token, data: {revision}, signal: controller.signal});
-    },
+    ...(!spectating && {
+      async play(view, cell) {
+        const response = await request(`submit/${match.id}`, {token, data: matchCommand(view, cell), signal: controller.signal});
+        return (await response.json()).revision;
+      },
+      async acknowledgePlayback(revision) {
+        await request(`finish-playback/${match.id}`, {token, data: {revision}, signal: controller.signal});
+      },
+    }),
     close() {
       controller.abort();
     },

@@ -260,6 +260,60 @@ test('pending choices survive a reconnect and only the acting seat can play them
   assert.equal(resolved.view.round, 2);
 });
 
+test('spectators watch waiting and full matches without taking a seat or submitting actions', async () => {
+  const {db, service, store} = fixture();
+  const host = await service.create('host-uid', 'Pip', 2, true);
+  const snapshot = async revision => (await db.doc(`spectatorFeeds/${host.id}/updates/${revision}`).get()).data();
+  const watch = uid => service.read(uid, host.id, true);
+  await assert.rejects(watch('observer'), {code: 'not-found'});
+  await assert.rejects(service.updates('observer', host.id, 0, true), {code: 'not-found'});
+  await assert.rejects(service.spectate('observer', 'invalid'), {code: 'not-found'});
+
+  const [waiting, hostWatching] = await Promise.all([
+    service.spectate('observer', host.joinCode), service.spectate('host-uid', host.joinCode),
+  ]);
+  assert.deepEqual(waiting, hostWatching);
+  assert.deepEqual(await snapshot(0), waiting);
+  assert.equal(waiting.seat, null);
+  assert.equal(waiting.status, 'waiting');
+  assert.deepEqual(waiting.players, ['Pip']);
+  assert.equal((await service.read('host-uid', host.id)).seat, 0);
+
+  await service.join('guest-uid', host.joinCode, 'Flint', true);
+  const full = await service.spectate('late-observer', host.inviteCode);
+  assert.equal(full.status, 'playing');
+  assert.deepEqual(full.players, ['Pip', 'Flint']);
+  assert.deepEqual(full.view.legal, []);
+  await store.transact(host.id, match => {
+    match.state.board.fill(null);
+    match.state.board[1] = match.state.board[20] = 'portal';
+    return {next: match};
+  });
+
+  const first = await service.submit('host-uid', host.id, commit('portal-move', 1));
+  const masked = await snapshot(first.revision);
+  assert.equal(masked.ownCommit, null);
+  assert.deepEqual(masked.view.ready, [true, false]);
+  assert.deepEqual(masked.events, [{type: 'commit', player: 0}]);
+  assert.deepEqual(await watch('host-uid'), masked);
+  await assert.rejects(service.submit('observer', host.id, commit('watcher-commit', 48)), {code: 'not-found'});
+
+  const paused = await service.submit('guest-uid', host.id, commit('stay', 48));
+  const watchingChoice = await watch('observer');
+  assert.equal(watchingChoice.view.choice.type, 'portal');
+  assert.deepEqual(watchingChoice.view.legal, []);
+  assert.ok(!('options' in watchingChoice.events.find(event => event.type === 'choice')));
+  assert.equal(watchingChoice.events.find(event => event.type === 'reveal').moves[0].to, 1);
+  const choose = {id: 'portal-exit', type: 'choose', choice: paused.view.choice.id, round: 1, cell: 20};
+  await assert.rejects(service.submit('observer', host.id, choose), {code: 'not-found'});
+  const resolved = await service.submit('host-uid', host.id, choose);
+  assert.deepEqual((await snapshot(resolved.revision)).playback.pending, [0, 1]);
+  await assert.rejects(service.finishPlayback('observer', host.id, resolved.revision), {code: 'not-found'});
+  await service.finishPlayback('host-uid', host.id, resolved.revision);
+  await service.finishPlayback('guest-uid', host.id, resolved.revision);
+  assert.equal((await watch('observer')).playback, null);
+});
+
 test('missed revisions replay Mind Control before the owner resumes its pending choice', async () => {
   const {db, service, store} = fixture();
   const id = await start(service, true);

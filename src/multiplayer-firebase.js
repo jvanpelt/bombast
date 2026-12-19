@@ -4,7 +4,7 @@ import {
 } from 'firebase/auth';
 import {collection, connectFirestoreEmulator, doc, getDocFromServer, getFirestore, onSnapshot, orderBy, query, where} from 'firebase/firestore';
 import {connectFunctionsEmulator, getFunctions, httpsCallable} from 'firebase/functions';
-import {inviteLink, matchCommand, matchStorage} from './multiplayer-client.js';
+import {matchCommand, matchStorage} from './multiplayer-client.js';
 
 const config = JSON.parse(import.meta.env.VITE_BOMBAST_FIREBASE_CONFIG);
 const emulator = import.meta.env.DEV && import.meta.env.VITE_BOMBAST_FIREBASE_EMULATOR === 'true';
@@ -28,17 +28,19 @@ function browserRevision(update, transport) {
 export async function openFirebaseMatch(action, input) {
   await auth.authStateReady();
   const user = auth.currentUser ?? (await signInAnonymously(auth)).user;
+  const spectating = action === 'spectate';
+  const role = spectating ? 'spectator' : 'match';
   const saved = matchStorage(emulator ? sessionStorage : localStorage,
-    `bombast-firebase-match-${config.projectId}-${user.uid}`);
+    `bombast-firebase-${role}-${config.projectId}-${user.uid}`);
   const previous = saved.last;
   if (action === 'resume' && !previous.id) throw Error('There is no multiplayer game saved on this device.');
 
   const data = action === 'resume' ? {operation: 'read', matchId: previous.id} : {operation: action, ...input, syncPlayback: true};
   const {data: latest} = await callMatch(data);
   const priorInvite = latest.id === previous.id ? previous : {};
-  const inviteCode = latest.inviteCode ?? priorInvite.inviteCode;
   const joinCode = latest.joinCode ?? priorInvite.joinCode;
-  const updates = collection(db, 'matchFeeds', user.uid, 'matches', latest.id, 'updates');
+  const updates = spectating ? collection(db, 'spectatorFeeds', latest.id, 'updates')
+    : collection(db, 'matchFeeds', user.uid, 'matches', latest.id, 'updates');
   const seen = saved.seen(latest.id) ??
     (latest.playback?.pending.includes(latest.seat) ? latest.playback.revision - 1 : null);
   const catchingUp = seen !== null && seen < latest.revision;
@@ -49,10 +51,9 @@ export async function openFirebaseMatch(action, input) {
 
   return {
     match: browserRevision(match, catchingUp ? 'history' : 'request'),
-    invite: inviteLink(inviteCode),
     joinCode,
     catchingUp,
-    remember() { saved.saveLast(latest, {inviteCode, joinCode}); },
+    remember() { saved.saveLast(latest, {joinCode}); },
     finish(revision) { saved.finish(latest.id, revision); },
     watch(publish, connectionChanged) {
       let current = match;
@@ -65,6 +66,7 @@ export async function openFirebaseMatch(action, input) {
       function needsUpdates() {
         const {seat, view, playback} = current;
         return knownRevision > current.revision || feedUnavailable || playback ||
+          (spectating && current.status !== 'ended') ||
           (view?.stage === 'planning' && view.ready[seat]) ||
           (view?.choice && view.choice.player !== seat);
       }
@@ -89,7 +91,7 @@ export async function openFirebaseMatch(action, input) {
         let more = false;
         try {
           const after = current.revision;
-          const {data: revisions} = await callMatch({operation: 'updates', matchId: match.id, after});
+          const {data: revisions} = await callMatch({operation: 'updates', matchId: match.id, after, spectator: spectating});
           if (closed) return;
           for (const update of revisions) receive(update, 'fallback');
           more = revisions.length === 20 && current.revision > after;
@@ -133,14 +135,16 @@ export async function openFirebaseMatch(action, input) {
         document.removeEventListener('visibilitychange', onVisibility);
       };
     },
-    async play(view, cell) {
-      const {data} = await callMatch({operation: 'submit', matchId: latest.id, command: matchCommand(view, cell)});
-      receiveConfirmation(data);
-      return data.revision;
-    },
-    async acknowledgePlayback(revision) {
-      await callMatch({operation: 'finish-playback', matchId: latest.id, revision});
-    },
+    ...(!spectating && {
+      async play(view, cell) {
+        const {data} = await callMatch({operation: 'submit', matchId: latest.id, command: matchCommand(view, cell)});
+        receiveConfirmation(data);
+        return data.revision;
+      },
+      async acknowledgePlayback(revision) {
+        await callMatch({operation: 'finish-playback', matchId: latest.id, revision});
+      },
+    }),
     close() {
       closeWatch();
     },

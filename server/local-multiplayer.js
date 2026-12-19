@@ -31,6 +31,7 @@ export function localMultiplayer() {
       const matches = new Map();
       const invites = new Map();
       const sessions = new Map();
+      const spectators = new Map();
       const changes = new EventEmitter();
       const service = createMatchService({
         create(id, match) {
@@ -39,20 +40,28 @@ export function localMultiplayer() {
           matches.set(id, [structuredClone(match)]);
         },
         findInvite: digest => invites.get(digest),
+        hasSpectator: (uid, id) => spectators.get(id)?.has(uid),
         read: id => structuredClone(matches.get(id)?.at(-1)),
         transact(id, update) {
           const revisions = matches.get(id);
-          const {next, value} = update(structuredClone(revisions?.at(-1)));
+          const {next, value, spectator} = update(structuredClone(revisions?.at(-1)));
+          if (spectator) {
+            if (!spectators.has(id)) spectators.set(id, new Set());
+            spectators.get(id).add(spectator);
+          }
           if (next) {
-            revisions.push(structuredClone(next));
-            changes.emit(id);
+            if (next.revision === revisions.at(-1).revision) revisions[revisions.length - 1] = structuredClone(next);
+            else {
+              revisions.push(structuredClone(next));
+              changes.emit(id);
+            }
           }
           return value;
         },
       });
 
-      async function watch(uid, id, after, response) {
-        const {seat} = await service.read(uid, id);
+      async function watch(uid, id, after, spectator, response) {
+        const {seat} = await service.read(uid, id, spectator);
         if (response.destroyed) return;
         response.writeHead(200, {
           'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -63,7 +72,9 @@ export function localMultiplayer() {
           if (response.destroyed) return;
           for (const match of matches.get(id).slice(lastRevision + 1)) {
             lastRevision = match.revision;
-            if (match.members[seat]) response.write(`${JSON.stringify(matchView(id, match, seat))}\n`);
+            if (spectator ? match.spectatorFeed : match.members[seat]) {
+              response.write(`${JSON.stringify(matchView(id, match, seat))}\n`);
+            }
           }
         };
         changes.on(id, send);
@@ -87,22 +98,26 @@ export function localMultiplayer() {
 
           const uid = sessions.get(request.headers.authorization?.replace(/^Bearer /, ''));
           if (!uid) throw new MatchError('unauthenticated', 'This preview session has expired.');
+          const spectator = url.searchParams.get('spectator') === 'true';
           if (method === 'GET' && route === 'watch') {
             const after = Number(url.searchParams.get('after') ?? -1);
             if (!Number.isSafeInteger(after) || after < -1) throw new MatchError('invalid-argument', 'Invalid revision.');
-            return await watch(uid, id, after, response);
+            return await watch(uid, id, after, spectator, response);
           }
           if (method === 'GET' && route === 'read') {
-            const match = await service.read(uid, id);
+            const match = await service.read(uid, id, spectator);
             if (!url.searchParams.has('revision')) return reply(response, 200, match);
             const historical = matches.get(id)[Number(url.searchParams.get('revision'))];
-            if (!historical?.members?.[match.seat]) throw new MatchError('not-found', 'Match revision not found.');
+            if (!(spectator ? historical?.spectatorFeed : historical?.members?.[match.seat])) {
+              throw new MatchError('not-found', 'Match revision not found.');
+            }
             return reply(response, 200, matchView(id, historical, match.seat));
           }
           if (method === 'POST') {
             const body = await jsonBody(request);
             if (route === 'create') return reply(response, 201, await service.create(uid, body.name, body.count, body.syncPlayback));
             if (route === 'join') return reply(response, 200, await service.join(uid, body.code, body.name, body.syncPlayback));
+            if (route === 'spectate') return reply(response, 200, await service.spectate(uid, body.code));
             if (route === 'submit') return reply(response, 200, await service.submit(uid, id, body));
             if (route === 'finish-playback') return reply(response, 200, await service.finishPlayback(uid, id, body.revision));
           }

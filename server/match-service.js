@@ -78,6 +78,27 @@ export function matchView(id, match, seat) {
 // The caller supplies an authenticated UID from trusted transport context.
 // A transaction reads the latest match and atomically persists a returned next match.
 export function createMatchService(store, {now = Date.now} = {}) {
+  async function resolveInvite(code) {
+    const input = typeof code === 'string' ? code.trim() : '';
+    const invite = INVITE_CODE.exec(input.toLowerCase());
+    const short = input.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
+    const key = invite ? 'inviteDigest' : 'joinDigest';
+    const digest = invite ? inviteDigest(invite[2]) : JOIN_CODE.test(short) && inviteDigest(short);
+    const id = invite?.[1] ?? (digest && await store.findInvite(digest));
+    const invalid = () => new MatchError('not-found', 'Invite not found. Check the code or ask the host for a fresh invite.');
+    if (!id) throw invalid();
+    return {id, validate(match) { if (match?.[key] !== digest) throw invalid(); }};
+  }
+
+  function requireFreshInvite(match) {
+    if (match.inviteExpiresAt <= now()) throw new MatchError('failed-precondition',
+      'This invite has expired. Ask the host to start a new game.');
+  }
+
+  async function requireSpectator(uid, id) {
+    if (!await store.hasSpectator(uid, id)) throw new MatchError('not-found', 'Match not found.');
+  }
+
   return {
     async create(uid, name, count = DEFAULT_PLAYER_COUNT, syncPlayback = false) {
       requireIdentity(uid);
@@ -101,24 +122,17 @@ export function createMatchService(store, {now = Date.now} = {}) {
 
     async join(uid, code, name, syncPlayback = false) {
       requireIdentity(uid);
-      const input = typeof code === 'string' ? code.trim() : '';
-      const invite = INVITE_CODE.exec(input.toLowerCase());
-      const short = input.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
-      const digest = invite ? inviteDigest(invite[2]) : JOIN_CODE.test(short) && inviteDigest(short);
-      const id = invite?.[1] ?? (digest && await store.findInvite(digest));
-      const invalid = () => new MatchError('not-found', 'Invite not found. Check the code or ask the host for a fresh invite.');
-      if (!id) throw invalid();
+      const {id, validate} = await resolveInvite(code);
       const randomKey = randomBytes(32).toString('hex');
       return store.transact(id, match => {
-        if (match?.[invite ? 'inviteDigest' : 'joinDigest'] !== digest) throw invalid();
+        validate(match);
         const seat = match.members.findIndex(member => member.uid === uid);
         if (seat > 0) return {value: matchView(id, match, seat)};
         const count = match.count ?? DEFAULT_PLAYER_COUNT;
         if (seat === 0) throw new MatchError('failed-precondition',
           'This browser already hosts this game. Use another browser profile or device to join as a guest.');
         if (match.members.length >= count) throw new MatchError('failed-precondition', 'This game is full.');
-        if (match.inviteExpiresAt <= now()) throw new MatchError('failed-precondition',
-          'This invite has expired. Ask the host to start a new game.');
+        requireFreshInvite(match);
         const nextSeat = match.members.length;
         const members = [...match.members, {
           uid, name: playerName(name, nextSeat), lastAction: null, syncPlayback: syncPlayback === true,
@@ -130,21 +144,33 @@ export function createMatchService(store, {now = Date.now} = {}) {
       });
     },
 
-    async read(uid, id) {
+    async spectate(uid, code) {
       requireIdentity(uid);
-      requireMatchId(id);
-      const match = await store.read(id);
-      return matchView(id, match, memberSeat(match, uid));
+      const {id, validate} = await resolveInvite(code);
+      return store.transact(id, match => {
+        validate(match);
+        requireFreshInvite(match);
+        const next = match.spectatorFeed ? undefined : {...match, spectatorFeed: true};
+        return {next, spectator: uid, value: matchView(id, match, null)};
+      });
     },
 
-    async updates(uid, id, after) {
+    async read(uid, id, spectator = false) {
+      requireIdentity(uid);
+      requireMatchId(id);
+      if (spectator) await requireSpectator(uid, id);
+      const match = await store.read(id);
+      return matchView(id, match, spectator ? null : memberSeat(match, uid));
+    },
+
+    async updates(uid, id, after, spectator = false) {
       requireIdentity(uid);
       requireMatchId(id);
       if (!Number.isSafeInteger(after) || after < 0) {
         throw new MatchError('invalid-argument', 'Invalid playback revision.');
       }
-      // The authenticated UID selects the same private feed used by the browser listener.
-      return store.updates(uid, id, after);
+      if (spectator) await requireSpectator(uid, id);
+      return store.updates(uid, id, after, spectator);
     },
 
     async finishPlayback(uid, id, revision) {

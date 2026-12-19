@@ -3,13 +3,18 @@ import {matchView} from './match-service.js';
 export function createFirestoreMatchStore(db, serverTimestamp) {
   const privateMatch = id => db.doc(`privateMatches/${id}`);
   const invite = digest => db.doc(`matchInvites/${digest}`);
+  const spectatorGrant = (uid, id) => db.doc(`spectatorFeeds/${id}/viewers/${uid}`);
 
-  function publish(transaction, id, match) {
+  function publishUpdate(transaction, feed, id, match, seat) {
+    const update = db.doc(`${feed}/updates/${match.revision}`);
+    const snapshot = matchView(id, match, seat);
+    if (serverTimestamp) snapshot.publishedAt = serverTimestamp();
+    transaction.create(update, snapshot);
+  }
+
+  function publishPlayers(transaction, id, match) {
     for (const [seat, {uid}] of match.members.entries()) {
-      const revision = db.doc(`matchFeeds/${uid}/matches/${id}/updates/${match.revision}`);
-      const snapshot = matchView(id, match, seat);
-      if (serverTimestamp) snapshot.publishedAt = serverTimestamp();
-      transaction.create(revision, snapshot);
+      publishUpdate(transaction, `matchFeeds/${uid}/matches/${id}`, id, match, seat);
     }
   }
 
@@ -18,7 +23,7 @@ export function createFirestoreMatchStore(db, serverTimestamp) {
       await db.runTransaction(async transaction => {
         transaction.create(privateMatch(id), match);
         transaction.create(invite(match.joinDigest), {id});
-        publish(transaction, id, match);
+        publishPlayers(transaction, id, match);
       });
     },
 
@@ -30,8 +35,12 @@ export function createFirestoreMatchStore(db, serverTimestamp) {
       return (await privateMatch(id).get()).data();
     },
 
-    async updates(uid, id, after) {
-      const feed = db.collection(`matchFeeds/${uid}/matches/${id}/updates`);
+    async hasSpectator(uid, id) {
+      return Boolean((await spectatorGrant(uid, id).get()).data());
+    },
+
+    async updates(uid, id, after, spectator = false) {
+      const feed = db.collection(spectator ? `spectatorFeeds/${id}/updates` : `matchFeeds/${uid}/matches/${id}/updates`);
       const snapshot = await feed.where('revision', '>', after).orderBy('revision').limit(20).get();
       return snapshot.docs.map(doc => {
         const {publishedAt, ...update} = doc.data();
@@ -43,10 +52,15 @@ export function createFirestoreMatchStore(db, serverTimestamp) {
       const ref = privateMatch(id);
       return db.runTransaction(async transaction => {
         const current = (await transaction.get(ref)).data();
-        const {next, value} = update(current);
+        const {next, value, spectator} = update(current);
+        if (spectator) transaction.set(spectatorGrant(spectator, id), {granted: true});
         if (next) {
           transaction.set(ref, next);
-          if (next.revision !== current?.revision) publish(transaction, id, next);
+          const advanced = next.revision !== current?.revision;
+          if (advanced) publishPlayers(transaction, id, next);
+          if (next.spectatorFeed && (advanced || !current.spectatorFeed)) {
+            publishUpdate(transaction, `spectatorFeeds/${id}`, id, next, null);
+          }
         }
         return value;
       });
