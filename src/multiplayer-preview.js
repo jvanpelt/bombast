@@ -100,6 +100,9 @@ export async function openMultiplayerPreview(action, data) {
       }
     },
     ...(!spectating && {
+      async start() {
+        await request(`start/${match.id}`, {token, data: {}, signal: controller.signal});
+      },
       async rename(name) {
         const response = await request(`rename/${match.id}`, {token, data: {name}, signal: controller.signal});
         const renamed = await response.json();

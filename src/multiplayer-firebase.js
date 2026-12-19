@@ -65,6 +65,7 @@ export async function openFirebaseMatch(action, input) {
       function needsUpdates() {
         const {seat, view, playback} = current;
         return knownRevision > current.revision || feedUnavailable || playback ||
+          current.status === 'waiting' ||
           (spectating && current.status !== 'ended') ||
           (view?.stage === 'planning' && view.ready[seat]) ||
           (view?.choice && view.choice.player !== seat);
@@ -135,6 +136,10 @@ export async function openFirebaseMatch(action, input) {
       };
     },
     ...(!spectating && {
+      async start() {
+        const {data} = await callMatch({operation: 'start', matchId: latest.id});
+        receiveConfirmation(data);
+      },
       async rename(name) {
         const {data} = await callMatch({operation: 'rename', matchId: latest.id, name});
         receiveConfirmation(data);

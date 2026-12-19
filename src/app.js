@@ -6,7 +6,7 @@ import {animateBeat, captureMotionOrigins} from './effects.js';
 import {buildPlayback} from './playback.js';
 import {coordinates, describeEvent} from './game-log.js';
 import {localView, nextActor, playLocal, startLocal} from './local-game.js';
-import {inviteInput} from './multiplayer-client.js';
+import {formatInviteEntry, inviteInput} from './multiplayer-client.js';
 import {
   GAME_SPEEDS, MAX_PLAYER_NAME_LENGTH, loadBotLevel, loadGameSpeed, loadPlayerName, saveBotLevel, saveGameSpeed, savePlayerName,
 } from './preferences.js';
@@ -41,6 +41,8 @@ class BombastApp extends HTMLElement {
   playbackAck = null;
   playbackAckTimer = null;
   connectionMessage = '';
+  startingLobby = false;
+  lobbyMessage = '';
   sending = false;
   acceptedRevision = 0;
   onInviteChange = () => {
@@ -117,6 +119,14 @@ class BombastApp extends HTMLElement {
     window.addEventListener('hashchange', this.onInviteChange);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.addEventListener('click', event => this.clicked(event));
+    this.screen.addEventListener('input', event => {
+      const input = event.target;
+      if (input.id !== 'join-code' || event.isComposing) return;
+      const {value, caret} = formatInviteEntry(input.value, input.selectionStart);
+      if (input.value === value) return;
+      input.value = value;
+      input.setSelectionRange(caret, caret);
+    });
     this.screen.addEventListener('submit', event => {
       if (event.target.id !== 'join-game') return;
       event.preventDefault();
@@ -128,6 +138,11 @@ class BombastApp extends HTMLElement {
     });
     this.addEventListener('change', event => {
       if (event.target.id === 'mode') {
+        const multiplayer = event.target.value === 'multi';
+        const count = this.querySelector('#count');
+        count.disabled = multiplayer;
+        count.closest('label').hidden = multiplayer;
+        this.screen.querySelector('[data-action="start"]').textContent = multiplayer ? 'Create lobby' : 'Start game';
         const difficulty = this.querySelector('#bot-level');
         difficulty.disabled = event.target.value !== 'solo';
         difficulty.closest('label').hidden = difficulty.disabled;
@@ -516,14 +531,17 @@ class BombastApp extends HTMLElement {
     this.matchUpdates = [];
     this.matchLog = [];
     this.connectionMessage = '';
+    this.startingLobby = false;
+    this.lobbyMessage = '';
     this.sending = false;
     this.acceptedRevision = 0;
   }
 
   renderWaiting() {
-    const {players, count} = this.match;
+    const {players, count, openLobby, seat} = this.match;
     const {joinCode} = this.multiplayer;
     const focused = document.activeElement?.dataset.action;
+    const canStart = players.length > 1 && !this.startingLobby;
     this.screen.innerHTML = `<main class="home"><div class="menu">
       <h2>Waiting for players</h2>
       <p role="status">${players.length} of ${count} players joined</p>
@@ -531,10 +549,29 @@ class BombastApp extends HTMLElement {
       ${joinCode ? `<label for="match-code">Invite code</label>
         <input id="match-code" readonly value="${escape(joinCode)}">
         <button data-action="copy-code">Copy invite code</button>` : ''}
+      ${openLobby ? seat === 0 ? `<button class="primary" data-action="start-lobby" ${canStart ? '' : 'disabled'}>Start game</button>`
+        : '<p>Waiting for the host to start the game.</p>' : ''}
       <button data-action="home">Home</button>
-      <p class="home-notice" role="status">${escape(this.connectionMessage)}</p>
+      <p class="home-notice" role="status">${escape(this.lobbyMessage || this.connectionMessage)}</p>
     </div></main>`;
     if (focused) this.focusAfter(`[data-action="${focused}"]`, null);
+  }
+
+  async startMultiplayerLobby() {
+    const connection = this.multiplayer;
+    if (!connection?.start || this.match?.status !== 'waiting' || !this.match.openLobby ||
+        this.match.seat !== 0 || this.match.players.length < 2 || this.startingLobby) return;
+    this.startingLobby = true;
+    this.lobbyMessage = 'Starting game…';
+    this.renderWaiting();
+    try {
+      await connection.start();
+    } catch (error) {
+      if (this.multiplayer !== connection || this.match.status !== 'waiting') return;
+      this.startingLobby = false;
+      this.lobbyMessage = error.message;
+      this.renderWaiting();
+    }
   }
 
   updateMatch(match) {
@@ -703,10 +740,14 @@ class BombastApp extends HTMLElement {
       return;
     }
     if (action === 'start') {
-      const count = Number(this.querySelector('#count').value);
       const mode = this.querySelector('#mode').value;
-      if (MULTIPLAYER && mode === 'multi') await this.connectMultiplayer('create', {count, name: this.playerName}, button);
-      else this.load(startLocal({count, mode, playerName: this.playerName, botLevel: this.querySelector('#bot-level').value}));
+      if (MULTIPLAYER && mode === 'multi') await this.connectMultiplayer('create', {name: this.playerName}, button);
+      else this.load(startLocal({count: Number(this.querySelector('#count').value), mode,
+        playerName: this.playerName, botLevel: this.querySelector('#bot-level').value}));
+      return;
+    }
+    if (action === 'start-lobby') {
+      await this.startMultiplayerLobby();
       return;
     }
     if (action === 'tutorial') {

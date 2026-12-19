@@ -136,7 +136,20 @@ try {
   assert.equal(guestRejoined.players[1], 'Baron Crouton');
   assert.equal(guestRejoined.ownCommit, corners[1]);
   await assert.rejects(outsider.call('rename', {matchId, name: 'Imposter'}), {code: 'functions/not-found'});
-  console.log('Verified four seats, spectator playback, synchronized rounds, invite-code rejoining, and persistent multiplayer names.');
+
+  const lobby = await host.call('create', {name: 'Open lobby', syncPlayback: true});
+  assert.match(lobby.joinCode, /^[A-Z]{4}(?:-[A-Z]{4}){2}$/);
+  await assert.rejects(host.call('start', {matchId: lobby.id}), {code: 'functions/failed-precondition'});
+  const seated = await b.call('join', {code: lobby.joinCode, syncPlayback: true});
+  assert.equal(seated.status, 'waiting');
+  await outsider.call('spectate', {code: lobby.joinCode});
+  await assert.rejects(b.call('start', {matchId: lobby.id}), {code: 'functions/failed-precondition'});
+  const watchingStart = watchRevision(spectatorRef(outsider.db, lobby.id, seated.revision + 1));
+  const started = await host.call('start', {matchId: lobby.id});
+  assert.equal(started.count, 2);
+  assert.equal((await watchingStart).status, 'playing');
+  await assert.rejects(c.call('join', {code: lobby.joinCode}), {code: 'functions/failed-precondition'});
+  console.log('Verified open lobbies, letters-only invites, spectator playback, synchronized rounds, rejoining, and persistent names.');
 } finally {
   await Promise.all(apps.map(deleteApp));
 }

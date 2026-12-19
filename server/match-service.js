@@ -1,4 +1,4 @@
-import {createHash, randomBytes} from 'node:crypto';
+import {createHash, randomBytes, randomInt} from 'node:crypto';
 import {applyAction, newGame} from '../src/engine.js';
 import {isCell} from '../src/game-state.js';
 import {localView} from '../src/local-game.js';
@@ -6,9 +6,10 @@ import {MAX_PLAYER_NAME_LENGTH} from '../src/preferences.js';
 
 const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_PLAYER_COUNT = 2;
+const MAX_PLAYER_COUNT = 4;
 const MATCH_ID = /^[a-f0-9]{32}$/;
 const INVITE_CODE = /^([a-f0-9]{32})\.([a-f0-9]{48})$/;
-const JOIN_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const JOIN_ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ';
 const JOIN_CODE = /^[0-9A-HJKMNP-TV-Z]{12}$/;
 const inviteDigest = token => createHash('sha256').update(token).digest('hex');
 const formatJoinCode = code => code.match(/.{4}/g).join('-');
@@ -57,6 +58,12 @@ function gameAction(input, player) {
   return {id, type, player, round, cell, choice: type === 'choose' ? choice : null};
 }
 
+function startBoard(members, randomKey) {
+  const state = newGame({count: members.length, seed: 0, randomKey});
+  for (const player of state.players) player.name = members[player.id].name;
+  return state;
+}
+
 export function matchView(id, match, seat) {
   const {state, revision, lastEvents, playback = null} = match;
   const view = state ? localView({state}, seat) : null;
@@ -69,6 +76,7 @@ export function matchView(id, match, seat) {
   return {
     id, seat, revision,
     count: match.count ?? DEFAULT_PLAYER_COUNT,
+    ...(match.openLobby && {openLobby: true}),
     status: view?.stage === 'ended' ? 'ended' : state ? 'playing' : 'waiting',
     players: match.members.map(({name}) => name),
     ownCommit: state?.commits[seat] ?? null,
@@ -101,19 +109,21 @@ export function createMatchService(store, {now = Date.now} = {}) {
   }
 
   return {
-    async create(uid, name, count = DEFAULT_PLAYER_COUNT, syncPlayback = false) {
+    async create(uid, name, count, syncPlayback = false) {
       requireIdentity(uid);
-      if (![2, 3, 4].includes(count)) {
+      const openLobby = count === undefined;
+      if (!openLobby && ![2, 3, 4].includes(count)) {
         throw new MatchError('invalid-argument', 'Choose two, three, or four players.');
       }
       const member = {uid, name: playerName(name, 0), lastAction: null, syncPlayback: syncPlayback === true};
       const id = randomBytes(16).toString('hex');
       const token = randomBytes(24).toString('hex');
-      const joinCode = Array.from(randomBytes(12), byte => JOIN_ALPHABET[byte & 31]).join('');
+      const joinCode = Array.from({length: 12}, () => JOIN_ALPHABET[randomInt(JOIN_ALPHABET.length)]).join('');
       const joinDigest = inviteDigest(joinCode);
       const inviteExpiresAt = now() + INVITE_LIFETIME_MS;
       const match = {
-        count, members: [member], inviteDigest: inviteDigest(token), joinDigest, inviteExpiresAt,
+        count: openLobby ? MAX_PLAYER_COUNT : count, ...(openLobby && {openLobby: true}),
+        members: [member], inviteDigest: inviteDigest(token), joinDigest, inviteExpiresAt,
         state: null, revision: 0, lastEvents: [],
       };
       await store.create(id, match);
@@ -134,16 +144,33 @@ export function createMatchService(store, {now = Date.now} = {}) {
           return {value: view};
         }
         const count = match.count ?? DEFAULT_PLAYER_COUNT;
+        if (match.openLobby && match.state) throw new MatchError('failed-precondition', 'This game has already started. You can join as a spectator.');
         if (match.members.length >= count) throw new MatchError('failed-precondition', 'This game is full.');
         requireFreshInvite(match);
         const nextSeat = match.members.length;
         const members = [...match.members, {
           uid, name: playerName(name, nextSeat), lastAction: null, syncPlayback: syncPlayback === true,
         }];
-        const state = members.length === count ? newGame({count, seed: 0, randomKey}) : null;
-        for (const player of state?.players ?? []) player.name = members[player.id].name;
+        const state = !match.openLobby && members.length === count ? startBoard(members, randomKey) : null;
         const next = {...match, members, state, revision: match.revision + 1};
         return {next, value: matchView(id, next, nextSeat)};
+      });
+    },
+
+    async start(uid, id) {
+      requireIdentity(uid);
+      requireMatchId(id);
+      const randomKey = randomBytes(32).toString('hex');
+      return store.transact(id, match => {
+        if (memberSeat(match, uid) !== 0) throw new MatchError('failed-precondition', 'Only the host can start the game.');
+        if (match.state) return {value: matchView(id, match, 0)};
+        if (!match.openLobby) throw new MatchError('failed-precondition', 'Wait for all players to join.');
+        if (match.members.length < 2) throw new MatchError('failed-precondition', 'At least two players are needed to start.');
+        const next = {
+          ...match, count: match.members.length, state: startBoard(match.members, randomKey),
+          revision: match.revision + 1, lastEvents: [],
+        };
+        return {next, value: matchView(id, next, 0)};
       });
     },
 
@@ -225,7 +252,8 @@ export function createMatchService(store, {now = Date.now} = {}) {
           }
           return {value: matchView(matchId, match, seat)};
         }
-        if (!match.state) throw new MatchError('failed-precondition', 'Wait for all players to join.');
+        if (!match.state) throw new MatchError('failed-precondition', match.openLobby
+          ? 'Wait for the host to start the game.' : 'Wait for all players to join.');
         if (match.playback) throw new MatchError('failed-precondition', 'Waiting for everyone to finish the round.');
         let result;
         try {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createFirestoreMatchStore} from '../server/firestore-match-store.js';
 import {createMatchService} from '../server/match-service.js';
 import {buildPlayback} from '../src/playback.js';
-import {matchCommand} from '../src/multiplayer-client.js';
+import {formatInviteEntry, inviteInput, matchCommand} from '../src/multiplayer-client.js';
 
 function testDatabase() {
   const documents = new Map();
@@ -70,7 +70,7 @@ test('Firestore revisions publish each seat’s own move without publishing hidd
 
 test('an invite seats one guest, rejects other identities, and supports retry', async () => {
   const {service, store} = fixture();
-  const host = await service.create('host-uid', ' Pip ');
+  const host = await service.create('host-uid', ' Pip ', 2);
   assert.equal(host.status, 'waiting');
   assert.deepEqual(host.players, ['Pip']);
   const stored = await store.read(host.id);
@@ -99,7 +99,7 @@ test('expired invites cannot be redeemed and simultaneous guests cannot claim th
   time = old.inviteExpiresAt;
   await assert.rejects(service.join('guest-uid', old.joinCode), /invite has expired/);
 
-  const host = await service.create('host-uid');
+  const host = await service.create('host-uid', undefined, 2);
   const results = await Promise.allSettled([
     service.join('first-uid', host.inviteCode),
     service.join('second-uid', host.inviteCode),
@@ -111,7 +111,7 @@ test('expired invites cannot be redeemed and simultaneous guests cannot claim th
 test('host and guest use the original code to reclaim their seats in a later round', async () => {
   let time = 0;
   const {service} = fixture({now: () => time});
-  const host = await service.create('host-uid', 'Pip');
+  const host = await service.create('host-uid', 'Pip', 2);
   const {id, joinCode} = host;
   await service.join('guest-uid', joinCode, 'Flint');
   await service.submit('host-uid', id, commit('host-first', 0));
@@ -207,6 +207,61 @@ test('the same invite fills exactly three guest seats even with concurrent joins
   assert.equal(ready.revision, 3);
   assert.deepEqual(ready.view.players.map(player => player.pos), [0, 48, 6, 42]);
   await assert.rejects(service.join('late-uid', host.inviteCode), /game is full/);
+});
+
+test('the host can start an open lobby with two, three, or four joined players', async () => {
+  const {service} = fixture();
+  for (const count of [2, 3, 4]) {
+    const host = await service.create('host-uid', 'Pip');
+    const {id, joinCode} = host;
+    assert.equal(host.count, 4);
+    assert.ok(host.openLobby);
+    assert.match(joinCode, /^[A-Z]{4}(?:-[A-Z]{4}){2}$/);
+    await assert.rejects(service.start('host-uid', id), /At least two players/);
+    for (let seat = 1; seat < count; seat++) {
+      const guest = await service.join(`guest-${seat}`, joinCode);
+      assert.equal(guest.status, 'waiting');
+      assert.equal(guest.view, null);
+    }
+    await service.spectate('spectator', joinCode);
+    await assert.rejects(service.start('guest-1', id), /Only the host/);
+    await assert.rejects(service.start('spectator', id), {code: 'not-found'});
+    if (count === 4) await assert.rejects(service.join('extra', joinCode), /game is full/);
+    const [started, duplicate] = await Promise.all([service.start('host-uid', id), service.start('host-uid', id)]);
+    assert.deepEqual(started, duplicate);
+    assert.equal(started.revision, count);
+    assert.equal(started.status, 'playing');
+    assert.equal(started.count, count);
+    assert.equal(started.view.players.length, count);
+    assert.equal((await service.read('spectator', id, true)).view.players.length, count);
+    assert.equal((await service.join('guest-1', joinCode)).seat, 1);
+    await assert.rejects(service.join('late', joinCode), /already started/);
+    assert.equal((await service.spectate('late', joinCode)).seat, null);
+  }
+});
+
+test('a guest racing the host start is either seated before kickoff or refused', async () => {
+  const {service} = fixture();
+  const {id, joinCode} = await service.create('host-uid');
+  await service.join('first', joinCode);
+  const [start, join] = await Promise.allSettled([service.start('host-uid', id), service.join('late', joinCode)]);
+  assert.equal(start.status, 'fulfilled');
+  const started = start.value;
+  const seated = join.status === 'fulfilled';
+  assert.equal(started.count, seated ? 3 : 2);
+  if (seated) assert.equal(join.value.seat, 2);
+  else assert.match(join.reason.message, /already started/);
+  assert.deepEqual(await service.read('host-uid', id), started);
+});
+
+test('manual invite entry groups letters, removes extra dashes, and preserves old codes and links', () => {
+  assert.deepEqual(formatInviteEntry('abCDefgHjkmn'), {value: 'ABCD-EFGH-JKMN', caret: 14});
+  assert.deepEqual(formatInviteEntry('ABCD--EFGH---JKMN--'), {value: 'ABCD-EFGH-JKMN', caret: 14});
+  assert.deepEqual(formatInviteEntry('ABCDeFGH-JKMN', 5), {value: 'ABCD-EFGH-JKMN', caret: 6});
+  assert.equal(formatInviteEntry('a1 2b cd3e 4f5g').value, 'A12B-CD3E-4F5G');
+  const link = 'https://example.com/#join=OLD1-CODE-ABCD';
+  assert.equal(formatInviteEntry(link).value, link);
+  assert.equal(inviteInput(link), 'OLD1-CODE-ABCD');
 });
 
 test('a four-player round reveals together and the next round waits only for survivors', async () => {

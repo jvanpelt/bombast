@@ -4,6 +4,17 @@ export function inviteInput(value) {
   catch { return input; }
 }
 
+export function formatInviteEntry(value, caret = value.length) {
+  // Keep previously shared links usable when pasted into the field.
+  if (/^(https?:\/\/|[a-f0-9]{32}\.)/i.test(value.trimStart())) return {value, caret};
+  const compact = value.replace(/[^a-z0-9]/gi, '').slice(0, 12).toUpperCase();
+  const before = Math.min(compact.length, value.slice(0, caret).replace(/[^a-z0-9]/gi, '').length);
+  return {
+    value: compact.match(/.{1,4}/g)?.join('-') ?? '',
+    caret: before + Math.floor(Math.max(0, before - 1) / 4),
+  };
+}
+
 export function matchStorage(storage, key) {
   function read(item) {
     try { return JSON.parse(storage.getItem(item)); }

@@ -13,7 +13,7 @@ Vanilla JavaScript ES modules, HTML/CSS/SVG, Vite, native custom elements. No Re
 
 ## Private multiplayer
 
-The match service uses the existing engine for untimed matches with two, three, or four players. The host chooses the player count and shares a 12-character invite code. Codes expire after 24 hours for new guests and admit one seat per guest until the match is full. Older invite links remain valid until their original expiration. Play starts when every seat is filled. The service takes a UID from trusted transport context, assigns seats, and validates actions against the current match. A required choice remains pending for its owner and pauses resolution for every seat until they submit it.
+The match service uses the existing engine for untimed matches with two, three, or four players. The host creates a lobby and shares a 12-letter invite code with up to three guests. The host can start once at least one guest has joined. The start transaction sets the player count from the current roster and closes player enrollment. Codes expire after 24 hours for new guests. Older codes and invite links remain valid until their original expiration, and older clients that supply a player count retain automatic start when their lobby fills. The service takes a UID from trusted transport context, assigns seats, and validates actions against the current match. A required choice remains pending for its owner and pauses resolution for every seat until they submit it.
 
 In `npm run dev` without a Firebase configuration, choose **Multiplayer**, then enter the invite code in fresh tabs on the same Vite server. This preview issues anonymous sessions per tab and streams authorized match revisions to each player. A Vite restart clears its sessions and matches.
 
