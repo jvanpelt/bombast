@@ -44,7 +44,6 @@ fieldset.dev-grid{min-width:0;border:0;padding:0;margin:0 0 10px}
   .status{min-height:28px}
 }
 
-@media(min-width:700px){.game{max-width:clamp(400px,calc(100dvh - 340px),520px)}}
 .effect-value{position:absolute;color:#fff;background:#182028;border:1px solid #ffffff80;border-radius:10px;padding:2px 5px;font-size:13px;font-weight:800;white-space:nowrap;box-shadow:0 2px 5px #0006}
 
 .game, .dev-preview { --tile-gap: 3px; }
@@ -399,17 +398,43 @@ bombast-player-panel.acting-player {
   .status { block-size: 56px; margin-bottom: 4px; }
 }
 
-@media (min-width: 900px) and (min-height: 540px) and (min-aspect-ratio: 4/3) {
+@media (width > 520px) {
   .game {
     --edge: clamp(10px, 1.8dvh, 30px);
-    --layout-gap: clamp(12px, 1.5vw, 32px);
     --row-gap: clamp(8px, 1.2dvh, 16px);
     --phase-height: clamp(32px, 4.5dvh, 58px);
     --status-height: clamp(48px, 6dvh, 78px);
     --footer-height: clamp(44px, 5.5dvh, 72px);
-    --side-min: 10.5rem;
+    --compact-padding: clamp(8px, 2.6vw, 16px);
+    /* Match the phone content width at 520px and reach the wide layout at about 580px. */
+    --board-width: calc(493px + clamp(0px, (100dvw - 520px) * .23, 87px) + max(0px, (100dvw - 900px) * .72));
+    /* Shorter landscape windows can trade board size for room above and below it. */
+    --board-min: clamp(21rem, calc(493px - (100dvw - 520px) * .37), 493px);
+    --board-height: calc(100dvh - 2 * var(--edge) - var(--phase-height) - var(--status-height) - var(--footer-height) - 4 * var(--row-gap));
+    --board-size: min(var(--board-width), max(var(--board-min), var(--board-height)));
+    /* Stacked panels, phase tabs, actions, and their spacing fill the rest of the view. */
+    --stacked-chrome: clamp(270px, calc(270px + (100dvh - 650px) * .15), 310px);
+    --stacked-room: calc(100dvh - var(--stacked-chrome));
+    --stacked-board-fit: min(calc(var(--stacked-room) - 69px), calc(var(--stacked-room) * .875));
+    --stacked-board-size: min(var(--board-size), calc(100dvh - 2 * var(--compact-padding)), max(17.5rem, var(--stacked-board-fit)));
+    max-width: min(100%, calc(var(--stacked-board-size) + 2 * var(--compact-padding)));
+  }
+  .status:where(.game *) {
+    block-size: max(clamp(56px, 9.85dvh, 69px), calc((var(--stacked-board-size) - 6 * var(--tile-gap)) / 7));
+  }
+  .game .player-head { font-size: clamp(11px, calc(11px + (100dvw - 520px) * .009), 14px); }
+  .game.is-tutorial { --status-height: clamp(56px, 7dvh, 88px); }
+}
+
+@media (min-width: 900px) and (min-height: 540px) and (min-aspect-ratio: 1) {
+  .game {
+    --layout-gap: clamp(12px, 1.5vw, 32px);
+    --side-min: clamp(9rem, calc(9rem + (100dvw - 1024px) * .14), 10.5rem);
     --panel-width: clamp(9rem, 13vw, 15rem);
     --tile-gap: clamp(3px, .5dvh, 7px);
+    /* Start from the stacked board size and grow into the space beside it. */
+    --wide-room: max(0px, min(calc(100dvw - max(900px, 100dvh)), calc((100dvh - 540px) * 2)));
+    --wide-board-size: min(var(--board-size), calc(var(--stacked-board-size) + var(--wide-room)));
     display: grid;
     grid-template-areas:
       "brand       phases ."
@@ -418,8 +443,7 @@ bombast-player-panel.acting-player {
       "seat-orange board seat-red"
       ".           actions .";
     grid-template-columns: minmax(var(--side-min), 1fr)
-      min(calc(100dvh - 2 * var(--edge) - var(--phase-height) - var(--status-height) - var(--footer-height) - 4 * var(--row-gap)),
-        calc(100% - 2 * (var(--side-min) + var(--layout-gap))))
+      min(var(--wide-board-size), calc(100% - 2 * (var(--side-min) + var(--layout-gap))))
       minmax(var(--side-min), 1fr);
     grid-template-rows: var(--phase-height) var(--status-height) auto auto var(--footer-height);
     align-content: center;
@@ -428,8 +452,6 @@ bombast-player-panel.acting-player {
     max-width: calc(100dvh + 46rem);
     padding: var(--edge) clamp(16px, 2vw, 40px);
   }
-  .game.is-tutorial { --status-height: clamp(56px, 7dvh, 88px); }
-
   .game-brand {
     display: grid;
     grid-area: brand;
