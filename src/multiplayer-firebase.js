@@ -33,9 +33,8 @@ export async function openFirebaseMatch(action, input) {
   const saved = matchStorage(emulator ? sessionStorage : localStorage,
     `bombast-firebase-${role}-${config.projectId}-${user.uid}`);
   const previous = saved.last;
-  if (action === 'resume' && !previous.id) throw Error('There is no multiplayer game saved on this device.');
 
-  const data = action === 'resume' ? {operation: 'read', matchId: previous.id} : {operation: action, ...input, syncPlayback: true};
+  const data = {operation: action, ...input, syncPlayback: true};
   const {data: latest} = await callMatch(data);
   const priorInvite = latest.id === previous.id ? previous : {};
   const joinCode = latest.joinCode ?? priorInvite.joinCode;
@@ -45,7 +44,7 @@ export async function openFirebaseMatch(action, input) {
     (latest.playback?.pending.includes(latest.seat) ? latest.playback.revision - 1 : null);
   const catchingUp = seen !== null && seen < latest.revision;
   const match = catchingUp ? (await getDocFromServer(doc(updates, String(seen)))).data() : latest;
-  if (!match) throw Error('Could not load multiplayer playback. Try resuming again.');
+  if (!match) throw Error('Could not load multiplayer playback. Try joining again.');
   let receiveConfirmation = () => {};
   let closeWatch = () => {};
 
@@ -136,6 +135,11 @@ export async function openFirebaseMatch(action, input) {
       };
     },
     ...(!spectating && {
+      async rename(name) {
+        const {data} = await callMatch({operation: 'rename', matchId: latest.id, name});
+        receiveConfirmation(data);
+        return data.players[data.seat];
+      },
       async play(view, cell) {
         const {data} = await callMatch({operation: 'submit', matchId: latest.id, command: matchCommand(view, cell)});
         receiveConfirmation(data);

@@ -118,6 +118,7 @@ export function localMultiplayer() {
             if (route === 'create') return reply(response, 201, await service.create(uid, body.name, body.count, body.syncPlayback));
             if (route === 'join') return reply(response, 200, await service.join(uid, body.code, body.name, body.syncPlayback));
             if (route === 'spectate') return reply(response, 200, await service.spectate(uid, body.code));
+            if (route === 'rename') return reply(response, 200, await service.rename(uid, id, body.name));
             if (route === 'submit') return reply(response, 200, await service.submit(uid, id, body));
             if (route === 'finish-playback') return reply(response, 200, await service.finishPlayback(uid, id, body.revision));
           }

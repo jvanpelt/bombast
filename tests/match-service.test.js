@@ -77,7 +77,9 @@ test('an invite seats one guest, rejects other identities, and supports retry', 
   assert.ok(!JSON.stringify(stored).includes(host.inviteCode.split('.')[1]));
   await assert.rejects(service.read(null, host.id), {code: 'unauthenticated'});
   await assert.rejects(service.read('uninvited', host.id), {code: 'not-found'});
-  await assert.rejects(service.join('host-uid', host.inviteCode), /already hosts this game/);
+  assert.deepEqual(await service.join('host-uid', host.joinCode), {
+    ...await service.read('host-uid', host.id), joinCode: host.joinCode,
+  });
   await assert.rejects(service.submit('host-uid', host.id, commit('early', 0)), {code: 'failed-precondition'});
 
   const guest = await service.join('guest-uid', host.inviteCode, 'Flint');
@@ -104,6 +106,67 @@ test('expired invites cannot be redeemed and simultaneous guests cannot claim th
   ]);
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
   assert.match(results.find(result => result.status === 'rejected').reason.message, /game is full/);
+});
+
+test('host and guest use the original code to reclaim their seats in a later round', async () => {
+  let time = 0;
+  const {service} = fixture({now: () => time});
+  const host = await service.create('host-uid', 'Pip');
+  const {id, joinCode} = host;
+  await service.join('guest-uid', joinCode, 'Flint');
+  await service.submit('host-uid', id, commit('host-first', 0));
+  await service.submit('guest-uid', id, commit('guest-first', 48));
+  await service.submit('host-uid', id, commit('host-second', 0, 2));
+  time = host.inviteExpiresAt;
+
+  const [rejoinedHost, rejoinedGuest] = await Promise.all([
+    service.join('host-uid', joinCode.toLowerCase()), service.join('guest-uid', joinCode),
+  ]);
+  assert.equal(rejoinedHost.joinCode, joinCode);
+  assert.equal(rejoinedHost.seat, 0);
+  assert.equal(rejoinedHost.ownCommit, 0);
+  assert.equal(rejoinedGuest.seat, 1);
+  assert.equal(rejoinedGuest.ownCommit, null);
+  assert.equal(rejoinedHost.view.round, 2);
+  assert.equal(rejoinedGuest.view.round, 2);
+  assert.equal(rejoinedHost.revision, rejoinedGuest.revision);
+  assert.deepEqual(rejoinedGuest.players, ['Pip', 'Flint']);
+  await assert.rejects(service.join('another-browser', joinCode), /game is full/);
+});
+
+test('multiplayer renames reach players and spectators and preserve moves and playback', async () => {
+  const {db, service} = fixture();
+  const host = await service.create('host-uid', 'Pip', 2, true);
+  const {id, joinCode} = host;
+  await service.join('guest-uid', joinCode, 'Flint', true);
+  await service.spectate('observer', joinCode);
+  const move = commit('host-first', 0);
+  const first = await service.submit('host-uid', id, move);
+  await assert.rejects(service.rename('observer', id, 'Imposter'), {code: 'not-found'});
+  await assert.rejects(service.rename('host-uid', id, 'X'.repeat(25)), {code: 'invalid-argument'});
+  const renamed = await service.rename('host-uid', id, '  Baron Crouton  ');
+  assert.equal(renamed.seat, 0);
+  assert.equal(renamed.revision, first.revision + 1);
+  assert.equal(renamed.ownCommit, 0);
+  assert.deepEqual(renamed.events, []);
+  assert.deepEqual(renamed.view.ready, first.view.ready);
+  for (const path of [`matchFeeds/guest-uid/matches/${id}`, `spectatorFeeds/${id}`]) {
+    const update = (await db.doc(`${path}/updates/${renamed.revision}`).get()).data();
+    assert.equal(update.players[0], 'Baron Crouton');
+    assert.equal(update.view.players[0].name, 'Baron Crouton');
+    assert.equal(update.ownCommit, null);
+  }
+  assert.deepEqual(await service.submit('host-uid', id, move), renamed);
+  assert.deepEqual(await service.rename('host-uid', id, 'Baron Crouton'), renamed);
+  assert.equal((await service.join('host-uid', joinCode, 'Ignored on rejoin')).players[0], 'Baron Crouton');
+
+  const resolved = await service.submit('guest-uid', id, commit('guest-first', 48));
+  const cleared = await service.rename('guest-uid', id, '');
+  assert.equal(cleared.players[1], 'Player 2');
+  assert.deepEqual(cleared.playback, resolved.playback);
+  await service.finishPlayback('host-uid', id, resolved.revision);
+  await service.finishPlayback('guest-uid', id, resolved.revision);
+  assert.equal((await service.read('guest-uid', id)).playback, null);
 });
 
 test('the host sets the player count and a three-player match waits for its last seat', async () => {

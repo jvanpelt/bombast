@@ -50,21 +50,15 @@ export async function openMultiplayerPreview(action, data) {
   const spectatorQuery = spectating ? '&spectator=true' : '';
   const saved = matchStorage(sessionStorage, spectating ? `${STORAGE_KEY}-spectator` : STORAGE_KEY);
   const previous = saved.last;
-  let token = previous.token;
+  let token = previous.token ?? await newToken();
   let response;
-  if (action === 'resume') {
-    if (!token || !previous.id) throw new Error('There is no multiplayer game in this tab.');
-    response = await request(`read/${previous.id}`, {token});
-  } else {
-    token ??= await newToken();
-    data = {...data, syncPlayback: true};
-    try {
-      response = await request(action, {token, data});
-    } catch (error) {
-      if (error.status !== 401) throw error;
-      token = await newToken();
-      response = await request(action, {token, data});
-    }
+  data = {...data, syncPlayback: true};
+  try {
+    response = await request(action, {token, data});
+  } catch (error) {
+    if (error.status !== 401) throw error;
+    token = await newToken();
+    response = await request(action, {token, data});
   }
   const latest = await response.json();
   const priorInvite = latest.id === previous.id ? previous : {};
@@ -106,6 +100,11 @@ export async function openMultiplayerPreview(action, data) {
       }
     },
     ...(!spectating && {
+      async rename(name) {
+        const response = await request(`rename/${match.id}`, {token, data: {name}, signal: controller.signal});
+        const renamed = await response.json();
+        return renamed.players[renamed.seat];
+      },
       async play(view, cell) {
         const response = await request(`submit/${match.id}`, {token, data: matchCommand(view, cell), signal: controller.signal});
         return (await response.json()).revision;

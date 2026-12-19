@@ -105,12 +105,13 @@ class BombastApp extends HTMLElement {
     this.speedFeedback = this.gameMenu.querySelector('.speed-feedback');
     this.nameForm = this.gameMenu.querySelector('.name-control');
     this.nameInput = this.nameForm.querySelector('input');
+    this.nameSubmit = this.nameForm.querySelector('button[type="submit"]');
     this.nameFeedback = this.nameForm.querySelector('.menu-feedback');
     this.menuHistory = this.gameMenu.querySelector('.menu-history');
     this.gameMenu.addEventListener('close', () => this.focusAfter(null, '[data-action="menu"]'));
     this.nameForm.addEventListener('submit', event => {
       event.preventDefault();
-      this.setPlayerName();
+      void this.setPlayerName();
     });
     this.home();
     window.addEventListener('hashchange', this.onInviteChange);
@@ -211,8 +212,7 @@ class BombastApp extends HTMLElement {
         <button class="primary" data-action="start">Start game</button>
         <button data-action="tutorial">How to play</button>
         <button data-action="resume">Resume last game</button>
-        ${MULTIPLAYER ? `<button data-action="open-join">Join multiplayer game</button>
-          <button data-action="resume-multiplayer">Resume multiplayer game</button>` : ''}
+        ${MULTIPLAYER ? '<button data-action="open-join">Join multiplayer game</button>' : ''}
         <p class="home-notice" role="status"></p>
       </div>
     </main>`;
@@ -275,25 +275,45 @@ class BombastApp extends HTMLElement {
     this.render();
   }
 
-  setPlayerName() {
-    if (!this.gameMenu.open || !this.game) return;
-    const player = this.game.state.players[this.viewer];
-    if (!player) return;
+  async setPlayerName() {
+    if (!this.gameMenu.open || this.nameSubmit.disabled) return;
+    const player = this.match ? this.match.view?.players[this.viewer] : this.game?.state.players[this.viewer];
+    if (!player || this.tutorial) return;
     const name = this.nameInput.value.trim();
     if (name.length > MAX_PLAYER_NAME_LENGTH) {
       this.nameFeedback.textContent = `Use ${MAX_PLAYER_NAME_LENGTH} characters or fewer.`;
+      return;
+    }
+    if (this.match) {
+      const connection = this.multiplayer;
+      if (!connection?.rename) return;
+      this.nameSubmit.disabled = true;
+      this.nameFeedback.textContent = 'Updating name…';
+      try {
+        const updated = await connection.rename(name);
+        if (this.multiplayer !== connection) return;
+        this.nameInput.value = updated;
+        this.nameFeedback.textContent = 'Name updated.';
+        this.rememberPlayerName(name, 'Name updated for this match. This browser could not remember it for future games.');
+      } catch (error) {
+        if (this.multiplayer === connection) this.nameFeedback.textContent = error.message;
+      } finally {
+        if (this.multiplayer === connection) this.nameSubmit.disabled = false;
+      }
       return;
     }
     const solo = this.game.mode === 'solo';
     player.name = name || (solo ? 'You' : `Player ${player.id + 1}`);
     this.nameInput.value = player.name;
     this.nameFeedback.textContent = 'Name updated.';
-    if (solo) {
-      this.playerName = name;
-      try { savePlayerName(name); }
-      catch { this.nameFeedback.textContent = 'Name updated for this session.'; }
-    }
+    if (solo) this.rememberPlayerName(name, 'Name updated for this session.');
     this.render();
+  }
+
+  rememberPlayerName(name, fallback) {
+    this.playerName = name;
+    try { savePlayerName(name); }
+    catch { this.nameFeedback.textContent = fallback; }
   }
 
   persist() {
@@ -491,6 +511,7 @@ class BombastApp extends HTMLElement {
     this.playbackAck = null;
     this.multiplayer?.close();
     this.multiplayer = null;
+    if (this.nameSubmit) this.nameSubmit.disabled = false;
     this.match = null;
     this.matchUpdates = [];
     this.matchLog = [];
@@ -698,10 +719,6 @@ class BombastApp extends HTMLElement {
       this.screen.querySelector('#join-code').focus();
       return;
     }
-    if (MULTIPLAYER && action === 'resume-multiplayer') {
-      await this.connectMultiplayer('resume', undefined, button);
-      return;
-    }
     if (MULTIPLAYER && action === 'copy-code') {
       const input = this.screen.querySelector('#match-code');
       if (!input) return;
@@ -752,7 +769,7 @@ class BombastApp extends HTMLElement {
       this.gameMenu.querySelector('[data-action="copy-multiplayer-log"]').hidden = !this.match;
       this.gameMenu.querySelector('.multiplayer-feedback').hidden = true;
       this.gameMenu.querySelector('.multiplayer-log').hidden = true;
-      const player = this.game?.state.players[this.viewer];
+      const player = this.match ? this.match.view?.players[this.viewer] : this.game?.state.players[this.viewer];
       this.nameForm.hidden = !player || this.tutorial;
       this.nameInput.value = player?.name ?? '';
       this.nameFeedback.textContent = '';

@@ -11,6 +11,7 @@ const INVITE_CODE = /^([a-f0-9]{32})\.([a-f0-9]{48})$/;
 const JOIN_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const JOIN_CODE = /^[0-9A-HJKMNP-TV-Z]{12}$/;
 const inviteDigest = token => createHash('sha256').update(token).digest('hex');
+const formatJoinCode = code => code.match(/.{4}/g).join('-');
 
 export class MatchError extends Error {
   constructor(code, message) {
@@ -87,7 +88,7 @@ export function createMatchService(store, {now = Date.now} = {}) {
     const id = invite?.[1] ?? (digest && await store.findInvite(digest));
     const invalid = () => new MatchError('not-found', 'Invite not found. Check the code or ask the host for a fresh invite.');
     if (!id) throw invalid();
-    return {id, validate(match) { if (match?.[key] !== digest) throw invalid(); }};
+    return {id, shortCode: invite ? null : short, validate(match) { if (match?.[key] !== digest) throw invalid(); }};
   }
 
   function requireFreshInvite(match) {
@@ -117,20 +118,22 @@ export function createMatchService(store, {now = Date.now} = {}) {
       };
       await store.create(id, match);
       return {...matchView(id, match, 0), inviteCode: `${id}.${token}`,
-        joinCode: joinCode.match(/.{4}/g).join('-'), inviteExpiresAt};
+        joinCode: formatJoinCode(joinCode), inviteExpiresAt};
     },
 
     async join(uid, code, name, syncPlayback = false) {
       requireIdentity(uid);
-      const {id, validate} = await resolveInvite(code);
+      const {id, shortCode, validate} = await resolveInvite(code);
       const randomKey = randomBytes(32).toString('hex');
       return store.transact(id, match => {
         validate(match);
         const seat = match.members.findIndex(member => member.uid === uid);
-        if (seat > 0) return {value: matchView(id, match, seat)};
+        if (seat >= 0) {
+          const view = matchView(id, match, seat);
+          if (seat === 0 && shortCode) view.joinCode = formatJoinCode(shortCode);
+          return {value: view};
+        }
         const count = match.count ?? DEFAULT_PLAYER_COUNT;
-        if (seat === 0) throw new MatchError('failed-precondition',
-          'This browser already hosts this game. Use another browser profile or device to join as a guest.');
         if (match.members.length >= count) throw new MatchError('failed-precondition', 'This game is full.');
         requireFreshInvite(match);
         const nextSeat = match.members.length;
@@ -171,6 +174,22 @@ export function createMatchService(store, {now = Date.now} = {}) {
       }
       if (spectator) await requireSpectator(uid, id);
       return store.updates(uid, id, after, spectator);
+    },
+
+    async rename(uid, id, name) {
+      requireIdentity(uid);
+      requireMatchId(id);
+      return store.transact(id, match => {
+        const seat = memberSeat(match, uid);
+        if (typeof name !== 'string') throw new MatchError('invalid-argument', 'Invalid player name.');
+        const displayName = playerName(name, seat);
+        if (displayName === match.members[seat].name) return {value: matchView(id, match, seat)};
+        const members = match.members.map((member, index) => index === seat ? {...member, name: displayName} : member);
+        const state = match.state && {...match.state, players: match.state.players.map(player =>
+          player.id === seat ? {...player, name: displayName} : player)};
+        const next = {...match, members, state, revision: match.revision + 1, lastEvents: []};
+        return {next, value: matchView(id, next, seat)};
+      });
     },
 
     async finishPlayback(uid, id, revision) {

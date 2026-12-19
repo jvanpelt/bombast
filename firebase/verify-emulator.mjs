@@ -118,7 +118,25 @@ try {
   assert.equal(offline[0].ownCommit, 0);
   assert.ok(offline[1].events.some(event => event.type === 'reveal'));
   assert.deepEqual(offline[2].view.ready, [false, true, false, false]);
-  console.log('Verified four seats, read-only spectator playback, private Firestore feeds, offline fallback, and synchronized rounds.');
+
+  const renamed = await a.call('rename', {matchId, name: 'Baron Crouton'});
+  const [playerRename, spectatorRename] = await Promise.all([
+    getDocFromServer(updateRef(host.db, host.uid, matchId, renamed.revision)),
+    getDocFromServer(spectatorRef(outsider.db, matchId, renamed.revision)),
+  ]);
+  for (const update of [playerRename, spectatorRename]) {
+    assert.equal(update.data().view.players[1].name, 'Baron Crouton');
+    assert.equal(update.data().ownCommit, null);
+  }
+  const hostRejoined = await host.call('join', {code: created.joinCode});
+  const guestRejoined = await a.call('join', {code: created.joinCode, name: 'Ignored on rejoin'});
+  assert.equal(hostRejoined.seat, 0);
+  assert.equal(hostRejoined.view.round, 2);
+  assert.equal(guestRejoined.seat, 1);
+  assert.equal(guestRejoined.players[1], 'Baron Crouton');
+  assert.equal(guestRejoined.ownCommit, corners[1]);
+  await assert.rejects(outsider.call('rename', {matchId, name: 'Imposter'}), {code: 'functions/not-found'});
+  console.log('Verified four seats, spectator playback, synchronized rounds, invite-code rejoining, and persistent multiplayer names.');
 } finally {
   await Promise.all(apps.map(deleteApp));
 }
