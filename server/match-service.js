@@ -109,28 +109,51 @@ export function createMatchService(store, {now = Date.now} = {}) {
     if (!await store.hasSpectator(uid, id)) throw new MatchError('not-found', 'Match not found.');
   }
 
-  return {
+  function newLobby(uid, name, count, syncPlayback) {
+    const openLobby = count === undefined;
+    const member = {uid, name: playerName(name, 0), lastAction: null, syncPlayback: syncPlayback === true,
+      ...(openLobby && {presenceId: randomBytes(16).toString('hex')})};
+    const id = randomBytes(16).toString('hex');
+    const token = randomBytes(24).toString('hex');
+    const code = Array.from({length: 12}, () => JOIN_ALPHABET[randomInt(JOIN_ALPHABET.length)]).join('');
+    const match = {
+      count: openLobby ? MAX_PLAYER_COUNT : count, ...(openLobby && {openLobby: true}),
+      members: [member], inviteDigest: inviteDigest(token), joinDigest: inviteDigest(code),
+      inviteExpiresAt: now() + INVITE_LIFETIME_MS, state: null, revision: 0, lastEvents: [],
+    };
+    return {id, token, code, match};
+  }
+
+  const service = {
     async create(uid, name, count, syncPlayback = false) {
       requireIdentity(uid);
-      const openLobby = count === undefined;
-      if (!openLobby && ![2, 3, 4].includes(count)) {
+      if (count !== undefined && ![2, 3, 4].includes(count)) {
         throw new MatchError('invalid-argument', 'Choose two, three, or four players.');
       }
-      const member = {uid, name: playerName(name, 0), lastAction: null, syncPlayback: syncPlayback === true,
-        ...(openLobby && {presenceId: randomBytes(16).toString('hex')})};
-      const id = randomBytes(16).toString('hex');
-      const token = randomBytes(24).toString('hex');
-      const joinCode = Array.from({length: 12}, () => JOIN_ALPHABET[randomInt(JOIN_ALPHABET.length)]).join('');
-      const joinDigest = inviteDigest(joinCode);
-      const inviteExpiresAt = now() + INVITE_LIFETIME_MS;
-      const match = {
-        count: openLobby ? MAX_PLAYER_COUNT : count, ...(openLobby && {openLobby: true}),
-        members: [member], inviteDigest: inviteDigest(token), joinDigest, inviteExpiresAt,
-        state: null, revision: 0, lastEvents: [],
-      };
+      const {id, token, code, match} = newLobby(uid, name, count, syncPlayback);
       await store.create(id, match);
       return {...matchView(id, match, 0), inviteCode: `${id}.${token}`,
-        joinCode: formatJoinCode(joinCode), inviteExpiresAt};
+        joinCode: formatJoinCode(code), inviteExpiresAt: match.inviteExpiresAt};
+    },
+
+    async rematch(uid, id, syncPlayback = false) {
+      requireIdentity(uid);
+      requireMatchId(id);
+      const {code, name} = await store.transact(id, previous => {
+        const seat = memberSeat(previous, uid);
+        if (previous.state?.stage !== 'ended') {
+          throw new MatchError('failed-precondition', 'Finish this game before starting a rematch.');
+        }
+        const {name} = previous.members[seat];
+        if (previous.rematch?.expiresAt > now()) return {value: {code: previous.rematch.code, name}};
+        const lobby = newLobby(uid, name, undefined, syncPlayback);
+        return {
+          next: {...previous, rematch: {code: lobby.code, expiresAt: lobby.match.inviteExpiresAt}},
+          created: {id: lobby.id, match: lobby.match},
+          value: {code: lobby.code, name},
+        };
+      });
+      return service.join(uid, code, name, syncPlayback);
     },
 
     async join(uid, code, name, syncPlayback = false) {
@@ -305,4 +328,5 @@ export function createMatchService(store, {now = Date.now} = {}) {
       });
     },
   };
+  return service;
 }

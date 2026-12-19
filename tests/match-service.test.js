@@ -114,6 +114,36 @@ test('a live disconnect awards the only remaining player and abandonment leaves 
   }
 });
 
+test('players requesting a rematch together enter one fresh lobby and keep their names', async () => {
+  const {db, service} = fixture();
+  const previous = await service.create('host', 'Pip');
+  const {id, joinCode} = previous;
+  await service.join('guest', joinCode, 'Clank');
+  await service.spectate('viewer', joinCode);
+  const started = await service.start('host', id);
+  await assert.rejects(service.rematch('host', id), /Finish this game/);
+  await service.handleDisconnects(id, new Set([started.presenceIds[1]]), new Set([started.presenceIds[0]]), true);
+  await assert.rejects(service.rematch('viewer', id), {code: 'not-found'});
+  const [host, guest] = await Promise.all([service.rematch('host', id, true), service.rematch('guest', id, true)]);
+  assert.equal(host.id, guest.id);
+  assert.notEqual(host.id, id);
+  assert.equal(host.status, 'waiting');
+  assert.equal(guest.status, 'waiting');
+  assert.deepEqual(new Set([host.seat, guest.seat]), new Set([0, 1]));
+  const owner = host.seat === 0 ? host : guest;
+  const other = host.seat === 0 ? guest : host;
+  assert.ok(owner.joinCode && owner.joinCode !== joinCode);
+  assert.equal(other.joinCode, undefined);
+  assert.deepEqual(new Set((await service.read('host', host.id)).players), new Set(['Pip', 'Clank']));
+  assert.equal((await service.rematch('host', id, true)).id, host.id);
+  const replay = await service.start(host.seat === 0 ? 'host' : 'guest', host.id);
+  assert.equal(replay.view.round, 1);
+  assert.deepEqual(replay.view.players.map(player => player.hp), [10, 10]);
+  assert.equal((await service.read('host', id)).view.winner, 0);
+  const final = (await db.doc(`matchFeeds/host/matches/${id}/updates/${started.revision + 1}`).get()).data();
+  assert.equal(final.rematch, undefined);
+});
+
 test('Firestore revisions publish each seat’s own move without publishing hidden state', async () => {
   const {db, service, store} = fixture();
   const id = await start(service);

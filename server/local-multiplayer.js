@@ -36,18 +36,20 @@ export function localMultiplayer() {
       const changes = new EventEmitter();
       const lobbyConnections = new Map();
       const disconnections = new Map();
+      function createMatch(id, match) {
+        if (invites.has(match.joinDigest)) throw Error('Duplicate join code.');
+        invites.set(match.joinDigest, id);
+        matches.set(id, [structuredClone(match)]);
+      }
       const service = createMatchService({
-        create(id, match) {
-          if (invites.has(match.joinDigest)) throw Error('Duplicate join code.');
-          invites.set(match.joinDigest, id);
-          matches.set(id, [structuredClone(match)]);
-        },
+        create: createMatch,
         findInvite: digest => invites.get(digest),
         hasSpectator: (uid, id) => spectators.get(id)?.has(uid),
         read: id => structuredClone(matches.get(id)?.at(-1)),
         transact(id, update) {
           const revisions = matches.get(id);
-          const {next, value, spectator} = update(structuredClone(revisions?.at(-1)));
+          const {next, value, spectator, created} = update(structuredClone(revisions?.at(-1)));
+          if (created) createMatch(created.id, created.match);
           if (spectator) {
             if (!spectators.has(id)) spectators.set(id, new Set());
             spectators.get(id).add(spectator);
@@ -166,6 +168,7 @@ export function localMultiplayer() {
           if (method === 'POST') {
             const body = await jsonBody(request);
             if (route === 'create') return reply(response, 201, await service.create(uid, body.name, body.count, body.syncPlayback));
+            if (route === 'rematch') return reply(response, 200, await service.rematch(uid, body.matchId, body.syncPlayback));
             if (route === 'join') return reply(response, 200, await service.join(uid, body.code, body.name, body.syncPlayback));
             if (route === 'start') return reply(response, 200, await service.start(uid, id, new Set(lobbyConnections.get(id)?.keys())));
             if (route === 'spectate') return reply(response, 200, await service.spectate(uid, body.code));

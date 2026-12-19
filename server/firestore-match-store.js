@@ -18,13 +18,15 @@ export function createFirestoreMatchStore(db, serverTimestamp) {
     }
   }
 
+  function createMatch(transaction, id, match) {
+    transaction.create(privateMatch(id), match);
+    transaction.create(invite(match.joinDigest), {id});
+    publishPlayers(transaction, id, match);
+  }
+
   return {
     async create(id, match) {
-      await db.runTransaction(async transaction => {
-        transaction.create(privateMatch(id), match);
-        transaction.create(invite(match.joinDigest), {id});
-        publishPlayers(transaction, id, match);
-      });
+      await db.runTransaction(async transaction => createMatch(transaction, id, match));
     },
 
     async findInvite(digest) {
@@ -52,7 +54,8 @@ export function createFirestoreMatchStore(db, serverTimestamp) {
       const ref = privateMatch(id);
       return db.runTransaction(async transaction => {
         const current = (await transaction.get(ref)).data();
-        const {next, value, spectator} = update(current);
+        const {next, value, spectator, created} = update(current);
+        if (created) createMatch(transaction, created.id, created.match);
         if (spectator) transaction.set(spectatorGrant(spectator, id), {granted: true});
         if (next) {
           transaction.set(ref, next);

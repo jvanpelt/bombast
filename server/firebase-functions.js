@@ -81,6 +81,7 @@ export const bombastMatch = onCall({
   try {
     switch (data.operation) {
       case 'create': return await service.create(uid, data.name, data.count, data.syncPlayback);
+      case 'rematch': return await service.rematch(uid, data.matchId, data.syncPlayback);
       case 'join': return await service.join(uid, data.code, data.name, data.syncPlayback);
       case 'start': {
         await service.read(uid, data.matchId);

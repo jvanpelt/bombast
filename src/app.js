@@ -436,10 +436,10 @@ class BombastApp extends HTMLElement {
     if (this.match && !view.legal.length && !ended) label = 'Waiting…';
     if (syncingAction) label = 'Waiting…';
     if (this.sending) label = 'Sending…';
-    if (ended) label = this.match ? 'Home' : 'Rematch';
+    if (ended) label = 'Rematch';
     if (tutorialDone) label = 'Finish tutorial';
     if (frame) label = 'Resolving round…';
-    const action = tutorialDone ? 'home' : ended ? (this.match ? 'home' : 'rematch') : 'play';
+    const action = tutorialDone ? 'home' : ended ? 'rematch' : 'play';
     const destinationReady = view.legal.includes(this.selected) && (!this.tutorial || this.selected === TUTORIAL_DESTINATION);
     const canAct = !frame && (tutorialDone || ended || (!this.sending && !syncingAction && !this.connectionMessage &&
       (watching || destinationReady)));
@@ -484,7 +484,8 @@ class BombastApp extends HTMLElement {
     const notice = this.screen.querySelector('.home-notice');
     const buttons = button.form?.id === 'join-game' ? button.form.querySelectorAll('button[type="submit"]') : [button];
     for (const control of buttons) control.disabled = true;
-    notice.textContent = 'Connecting…';
+    if (notice) notice.textContent = 'Connecting…';
+    else button.textContent = 'Opening rematch…';
     try {
       const openMatch = FIREBASE_MULTIPLAYER
         ? (await import('./multiplayer-firebase.js')).openFirebaseMatch
@@ -519,10 +520,15 @@ class BombastApp extends HTMLElement {
     } catch (error) {
       if (generation === this.generation) {
         const message = error.message.replace(/\s*\[\d{3}\]$/, '');
-        notice.textContent = (action === 'join' || action === 'spectate') && ['Invite unavailable.', 'Not Found', ''].includes(message)
-          ? 'Invite not found. Check the code or ask the host for a fresh invite.'
-          : message;
         for (const control of buttons) control.disabled = false;
+        if (notice) {
+          notice.textContent = (action === 'join' || action === 'spectate') && ['Invite unavailable.', 'Not Found', ''].includes(message)
+            ? 'Invite not found. Check the code or ask the host for a fresh invite.'
+            : message;
+        } else {
+          this.message = message;
+          this.render();
+        }
       }
     }
   }
@@ -866,6 +872,8 @@ class BombastApp extends HTMLElement {
     } else if (action.startsWith('dev-') && this.devDialog?.open) {
       try { this.developer.action(action, this); }
       catch (error) { this.developer.notice(error.message); }
+    } else if (action === 'rematch' && this.match?.status === 'ended') {
+      await this.connectMultiplayer('rematch', {matchId: this.match.id}, button);
     } else if (action === 'rematch' && this.game) {
       this.load(startLocal({
         count: this.game.state.players.length, mode: this.game.mode, playerName: this.playerName, botLevel: this.game.botLevel,
