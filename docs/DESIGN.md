@@ -12,8 +12,7 @@ Fast, graphic, faithful to the physical game. The physical artwork is the visual
 - Wide landscape layouts move the player panels alongside the board, with held cards below health. Phase tabs and the status bar align to the board above it. Commit and Menu sit below it in a five-column and two-column split.
 
 ## Screen flow
-Home: Bombast! brand, Single Player, Play with Friends, Pass & Play. Later My Games (active/saved), Invitations (incoming/outgoing), How to Play, Settings. Earlier taglines were placeholder copy; original rulebook says “Strategize, attack, and survive!”
-- Single player: select 2–4 total players, eventually difficulty and personalities. Initial one human vs 3 bots, untimed, no login.
+Home uses icon choices for **One Player**, **Pass & Play**, and **Multiplayer**, with full-width buttons for starting, learning, resuming, and joining. Player-count buttons cover two to four total players in local modes. **One Player** also shows the AI difficulty choices and defaults to one human against three bots.
 - Friends: create a private multiplayer lobby and share its invite code with up to three guests. The join field adds dashes while typing. The host starts with the players present once at least one guest has joined. Players and spectators use the same code, and spectators can still join after play begins. In-app invitations and public matchmaking are deferred.
 - Pass & Play: shared device hands off privately, commits revealed only when all have chosen. Need privacy handoff UI and no accidental disclosure. Distinct mode, not sequential revealed moves.
 - Results show the winner and eliminated players. **Rematch** starts a fresh local game in Single Player or Pass & Play. In Multiplayer, the first player to choose **Rematch** hosts a fresh lobby and the other players can choose **Rematch** to join it. Home is available from the Menu.

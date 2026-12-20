@@ -24,10 +24,6 @@
 - [ ] Check usage after roughly 50 online matches. Estimated first-month gameplay costs in Iowa are **about $0 for 50 matches**, **$3–$12 for 10,000 two-player matches**, and **$20–$50 for 10,000 four-player matches with one spectator each**. The model assumes 20 rounds per match, traffic spread over 30 days, and 100–300 ms of billable runtime per function call. It includes Firestore operations, initial storage and bandwidth, Cloud Functions, and lobby presence. Check the existing catch-up queries during long waits and spectator sessions, and measure replay storage. The site runs on GitHub Pages, and anonymous sign-in and routine logs are expected to fit their allowances. [Firestore pricing](https://cloud.google.com/firestore/pricing) · [Cloud Run pricing](https://cloud.google.com/run/pricing)
 - [ ] Check Cloud Build and Artifact Registry usage independently of match volume. [Cloud Build pricing](https://cloud.google.com/build/pricing) · [Artifact Registry pricing](https://cloud.google.com/artifact-registry/pricing)
 
-## Home screen
-
-- [ ] Replace the Mode and Total players dropdowns with visible, touch-friendly choices. Make the selected mode and player count clear and keep both controls keyboard accessible.
-
 ## Game controls
 
 - [ ] Relabel the **Commit move** button.

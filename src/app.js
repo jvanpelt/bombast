@@ -23,6 +23,11 @@ const brandMark = `<svg viewBox="20 18 132 125" role="img" aria-label="Bombast!"
 </svg>`;
 const menuButton = (disabled = false) => `<button data-action="menu" aria-haspopup="dialog" aria-controls="game-menu"
   ${disabled ? 'disabled' : ''}>Menu</button>`;
+const setupModes = {
+  solo: ['One Player', '<circle cx="16" cy="9" r="5"/><path d="M7 25v-2a9 9 0 0 1 18 0v2Z"/>'],
+  pass: ['Pass &amp; Play', '<circle cx="6" cy="10" r="3"/><circle cx="26" cy="10" r="3"/><path d="M1 23v-2.5a5 5 0 0 1 10 0V23Zm20 0v-2.5a5 5 0 0 1 10 0V23Z"/><rect x="12" y="6" width="8" height="16" rx="1.7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M15 19h2" stroke="currentColor" stroke-linecap="round"/>'],
+  multi: ['Multiplayer', '<g opacity=".6"><circle cx="6" cy="9" r="3.6"/><circle cx="26" cy="9" r="3.6"/><path d="M0 23v-3a6 6 0 1 1 12 0v3Zm20 0v-3a6 6 0 1 1 12 0v3Z"/></g><circle cx="16" cy="8" r="4.5"/><path d="M8 26v-4a8 8 0 0 1 16 0v4Z"/>'],
+};
 
 class BombastApp extends HTMLElement {
   game = null;
@@ -138,23 +143,9 @@ class BombastApp extends HTMLElement {
       else void this.connectMultiplayer('join', {code, name: form.querySelector('#join-name').value}, button);
     });
     this.addEventListener('change', event => {
-      if (event.target.id === 'mode') {
-        const multiplayer = event.target.value === 'multi';
-        const count = this.querySelector('#count');
-        count.disabled = multiplayer;
-        count.closest('label').hidden = multiplayer;
-        this.screen.querySelector('[data-action="start"]').textContent = multiplayer ? 'Create lobby' : 'Start game';
-        const difficulty = this.querySelector('#bot-level');
-        difficulty.disabled = event.target.value !== 'solo';
-        difficulty.closest('label').hidden = difficulty.disabled;
-      } else if (event.target.id === 'count') {
-        const difficulty = this.querySelector('#bot-level');
-        const mixed = difficulty.querySelector('[value="mixed"]');
-        const singleOpponent = event.target.value === '2';
-        mixed.hidden = singleOpponent;
-        mixed.disabled = singleOpponent;
-        difficulty.value = singleOpponent && this.botLevel === 'mixed' ? DEFAULT_BOT_LEVEL : this.botLevel;
-      } else if (event.target.id === 'bot-level') {
+      if (event.target.name === 'setup-mode' || event.target.name === 'setup-count') {
+        this.updateHomeSetup();
+      } else if (event.target.name === 'bot-level') {
         this.botLevel = event.target.value;
         const notice = this.screen.querySelector('.home-notice');
         notice.textContent = '';
@@ -215,23 +206,57 @@ class BombastApp extends HTMLElement {
       </form></main>`;
       return;
     }
-    this.screen.innerHTML = `<main class="home">
+    const modes = MULTIPLAYER ? Object.entries(setupModes) : Object.entries(setupModes).slice(0, 2);
+    this.screen.innerHTML = `<main class="home home-setup-page">
       <div class="brand">
         <h1>${brandMark}</h1>
       </div>
-      <div class="menu">
-        <label>Mode <select id="mode"><option value="solo">Single player</option><option value="pass">Pass &amp; play</option>
-          ${MULTIPLAYER ? '<option value="multi">Multiplayer</option>' : ''}</select></label>
-        <label>Total players <select id="count"><option>2</option><option>3</option><option selected>4</option></select></label>
-        <label>AI difficulty <select id="bot-level">${Object.entries({...BOT_LEVELS, mixed: 'Mixed'}).map(([level, label]) =>
-          `<option value="${level}" ${level === this.botLevel ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      <div class="menu home-setup">
+        <fieldset>
+          <legend>Mode</legend>
+          <div class="setup-choices setup-modes">${modes.map(([mode, [label, art]]) => `<label>
+            <input class="sr-only" type="radio" name="setup-mode" value="${mode}" ${mode === 'solo' ? 'checked' : ''}>
+            <span><svg viewBox="0 0 32 30" aria-hidden="true" fill="currentColor">${art}</svg>${label}</span>
+          </label>`).join('')}</div>
+        </fieldset>
+        <fieldset class="setup-count">
+          <legend>Total players</legend>
+          <div class="setup-choices">${[2, 3, 4].map(count => `<label>
+            <input class="sr-only" type="radio" name="setup-count" value="${count}" ${count === 4 ? 'checked' : ''}>
+            <span>${count}</span>
+          </label>`).join('')}</div>
+        </fieldset>
+        <fieldset class="setup-difficulty">
+          <legend>AI difficulty</legend>
+          <div class="setup-choices">${Object.entries({...BOT_LEVELS, mixed: 'Mixed'}).map(([level, label]) => `<label>
+            <input class="sr-only" type="radio" name="bot-level" value="${level}" ${level === this.botLevel ? 'checked' : ''}>
+            <span>${label}</span>
+          </label>`).join('')}</div>
+        </fieldset>
         <button class="primary" data-action="start">Start game</button>
-        <button data-action="tutorial">How to play</button>
-        <button data-action="resume">Resume last game</button>
-        ${MULTIPLAYER ? '<button data-action="open-join">Join multiplayer game</button>' : ''}
+        <div class="home-secondary-actions">
+          <button data-action="tutorial">How to play</button>
+          <button data-action="resume">Resume last game</button>
+          ${MULTIPLAYER ? '<button data-action="open-join">Join multiplayer game</button>' : ''}
+        </div>
         <p class="home-notice" role="status"></p>
       </div>
     </main>`;
+  }
+
+  updateHomeSetup() {
+    const setup = this.screen.querySelector('.home-setup');
+    const mode = setup.querySelector('[name="setup-mode"]:checked').value;
+    const multiplayer = mode === 'multi';
+    const count = setup.querySelector('.setup-count');
+    count.hidden = count.disabled = multiplayer;
+    const singleOpponent = count.querySelector(':checked').value === '2';
+    const difficulty = setup.querySelector('.setup-difficulty');
+    difficulty.hidden = difficulty.disabled = mode !== 'solo';
+    difficulty.querySelector('[value="mixed"]').disabled = singleOpponent;
+    const level = singleOpponent && this.botLevel === 'mixed' ? DEFAULT_BOT_LEVEL : this.botLevel;
+    difficulty.querySelector(`[value="${level}"]`).checked = true;
+    setup.querySelector('[data-action="start"]').textContent = multiplayer ? 'Create lobby' : 'Start game';
   }
 
   get viewer() {
@@ -780,10 +805,10 @@ class BombastApp extends HTMLElement {
       return;
     }
     if (action === 'start') {
-      const mode = this.querySelector('#mode').value;
+      const mode = this.screen.querySelector('[name="setup-mode"]:checked').value;
       if (MULTIPLAYER && mode === 'multi') await this.connectMultiplayer('create', {name: this.playerName}, button);
-      else this.load(startLocal({count: Number(this.querySelector('#count').value), mode,
-        playerName: this.playerName, botLevel: this.querySelector('#bot-level').value}));
+      else this.load(startLocal({count: Number(this.screen.querySelector('[name="setup-count"]:checked').value), mode,
+        playerName: this.playerName, botLevel: this.screen.querySelector('[name="bot-level"]:checked').value}));
       return;
     }
     if (action === 'start-lobby') {
