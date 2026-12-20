@@ -49,11 +49,12 @@ function playFreeze(state, player, opponents, events) {
   if (!opponents.length) return;
   const target = lowestOpponent(state, opponents, player, 'freeze', events);
   const effective = !state.played.includes(target.id) && !state.frozen.includes(target.id);
+  const preservesMine = effective && state.board[target.pos] === 'mine';
   if (effective) {
     state.frozen.push(target.id);
-    discardCell(state, target.pos);
+    if (!preservesMine) discardCell(state, target.pos);
   }
-  events.push({type: 'freeze', player: player.id, target: target.id, effective});
+  events.push({type: 'freeze', player: player.id, target: target.id, effective, ...(preservesMine && {preservesMine})});
 }
 
 function playControl(state, player, opponents, events) {
@@ -110,7 +111,7 @@ export function playCard(state, player, events) {
   const cell = player.pos;
   const card = state.board[cell];
   if (!player.hp || card === null) return;
-  if (state.frozen.includes(player.id)) {
+  if (card !== 'mine' && state.frozen.includes(player.id)) {
     discardCell(state, cell);
     events.push({type: 'skip', player: player.id, card, reason: 'frozen'});
     return;
@@ -158,12 +159,9 @@ export function resolveCardChoice(state, choice, cell, events) {
   discardCell(state, target.pos);
   target.pos = cell;
   events.push({type: 'control', player: choice.player, target: target.id, from: choice.from, to: cell});
-  if (state.frozen.includes(target.id)) {
-    playCard(state, target, events);
-    return;
-  }
-  const phase = CARDS[state.board[cell]].phase;
-  if (phase < state.phase) {
+  const card = state.board[cell];
+  const phase = CARDS[card].phase;
+  if (phase < state.phase || (card !== 'mine' && state.frozen.includes(target.id))) {
     playCard(state, target, events);
   } else if (phase === state.phase && !state.queue.includes(target.id)) {
     state.queue = clockwiseFrom([...state.queue, target.id], choice.player);

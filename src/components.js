@@ -34,7 +34,7 @@ export function cardKey() {
     jump: 'Hold until you move outside your usual one-card range. Move up to two cards away.',
     rage: 'Double the damage of your next weapon attack.',
     disarm: 'Discard every opponent’s held cards.',
-    freeze: 'Freeze an opponent for this round. They skip their card if they haven’t played it yet.',
+    freeze: 'Freeze an opponent for this round. They skip their unplayed card. Mines still detonate.',
     control: 'Move an opponent to a neighboring space. They play the card they land on.',
     grenade: 'Deal 1 damage to opponents within a one-card radius, including diagonals.',
     bomb: 'Deal 1 damage to opponents within a two-card radius, including diagonals.',

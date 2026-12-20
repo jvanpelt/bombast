@@ -35,7 +35,7 @@ function applyToDisplay(display, event) {
     case 'disarm': target.held = []; break;
     case 'skip': display.board[player.pos] = null; break;
     case 'freeze':
-      if (event.effective) display.board[target.pos] = null;
+      if (event.effective && !event.preservesMine) display.board[target.pos] = null;
       break;
     case 'portal':
       display.board[event.to] = null;
@@ -111,16 +111,27 @@ export function buildPlayback(before, after, events, timeScale = 1, visualRandom
     return moves.some(({from, to}) => from !== to) ? moves : [];
   }
 
+  function rollDice(rolls, held, cue, spoken) {
+    const offsets = rolls.map(() => Math.round(visualRandom() * timing.rollSpread));
+    const first = Math.min(...offsets);
+    frame({
+      ...cue, kind: 'dice', duration: timing.roll + Math.max(...offsets) - first, spoken,
+      dice: [...held, ...rolls.map(({player}, index) => ({
+        player, value: null, delay: (offsets[index] - first) * timeScale,
+      }))],
+    });
+  }
+
   function dice(event, cardCue) {
     if (event.reason === 'category') introducePhase(event.phase);
     const titles = {
       collision: 'Contested move', fallback: 'Contested return', 'displacement-order': 'Placement priority',
-      category: `${PHASES[event.phase] ?? 'Cards'} roll to go first`, target: 'Roll for target', parity: 'Roll for matching parity',
+      category: `${PHASES[event.phase] ?? 'Cards'} roll to go first`, target: 'Roll for target', parity: 'Attacker rolls first',
     };
     const rules = {
       collision: 'High roll keeps the cell', fallback: 'High roll takes the cell',
       'displacement-order': 'High roll places first', category: 'High roll acts first',
-      target: 'Low roll is targeted', parity: 'Match the attacker’s parity',
+      target: 'Low roll is targeted',
     };
     const cue = {
       title: cardCue?.title ?? titles[event.reason],
@@ -134,28 +145,31 @@ export function buildPlayback(before, after, events, timeScale = 1, visualRandom
     const rolling = new Set(event.rolls.map(roll => roll.player));
     const held = reroll ? previousDice.filter(die => !rolling.has(die.player)) : [];
     const heldDice = held.map(die => ({...die, held: true}));
-    const offsets = event.rolls.map(() => Math.round(visualRandom() * timing.rollSpread));
-    const first = Math.min(...offsets);
-    const rollingDice = event.rolls.map(({player}, index) => ({
-      player, value: null, delay: (offsets[index] - first) * timeScale,
-    }));
-    frame({
-      ...cue, kind: 'dice', duration: timing.roll + Math.max(...offsets) - first,
-      title: reroll && !cardCue ? 'Rerolling the tie' : cue.title,
-      dice: [...heldDice, ...rollingDice],
-      spoken: `${reroll ? 'Rerolling' : 'Rolling'}. ${rules[event.reason]}.`,
-    });
+    let rolls = event.rolls;
+    let resultCue = cue;
+    let rule = rules[event.reason];
+    let spoken;
+    if (event.reason === 'parity') {
+      const [attacker, ...opponents] = event.rolls;
+      rollDice([attacker], [], cue, `${actor(attacker.player, 'roll', 'rolls')} first.`);
+      heldDice.push({...attacker, held: true, reference: true});
+      rolls = opponents;
+      rule = `Players who rolled ${attacker.value % 2 ? 'odd' : 'even'} are hit`;
+      resultCue = {...cue, statement: rule};
+      spoken = `${name(attacker.player)} rolled ${attacker.value}. ${rule}.`;
+    }
+    rollDice(rolls, heldDice, {...resultCue, title: reroll && !cardCue ? 'Rerolling the tie' : cue.title},
+      spoken ?? `${reroll ? 'Rerolling' : 'Rolling'}. ${rule}.`);
     const marked = new Set(event.marked);
     frame({
-      ...cue, kind: 'dice-result', duration: timing.diceResult,
+      ...resultCue, kind: 'dice-result', duration: timing.diceResult,
       dice: [
         ...heldDice,
-        ...event.rolls.map(die => ({
+        ...rolls.map(die => ({
           ...die, marked: marked.has(die.player), tied: event.reroll && marked.has(die.player),
-          reference: event.reason === 'parity' && die.player === event.player,
         })),
       ],
-      spoken: `${describeEvent(event, display.players)} ${event.reroll ? 'Tied players roll again.' : rules[event.reason] + '.'}`,
+      spoken: `${describeEvent(event, display.players)} ${event.reroll ? 'Tied players roll again.' : rule + '.'}`,
     });
     previousDice = [...held, ...event.rolls];
   }

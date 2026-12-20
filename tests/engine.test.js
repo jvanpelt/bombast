@@ -203,6 +203,31 @@ test('original round two: Freeze removes Nuke, Shield is gained before Pilfer', 
   assert.ok(!result.events.some(event => event.type === 'card' && event.card === 'nuke'));
 });
 
+test('Freeze leaves a Mine for its usual phase, where it still damages the frozen player', () => {
+  const fixture = scenario([0, 48], {0: 'freeze', 48: 'mine'});
+  fixture.players[1].held = ['shield'];
+  const {state, events} = round(fixture);
+  assert.deepEqual(events.filter(event => event.type === 'freeze'), [
+    {type:'freeze', player:0, target:1, effective:true, preservesMine:true},
+  ]);
+  assert.deepEqual(events.filter(event => event.card === 'mine'), [
+    {type:'card', player:1, card:'mine', cell:48},
+    {type:'damage', player:1, amount:1, card:'mine', attacker:null},
+  ]);
+  assert.equal(state.players[1].hp, 9);
+  assert.deepEqual(state.players[1].held, ['shield']);
+});
+
+test('a frozen player moved onto a Mine still waits for the Mines phase', () => {
+  const state = scenario([0, 6, 42], {0:'freeze', 6:'control', 42:'nuke', 43:'mine'}, [6, 2, 5, 1, 6, 1]);
+  const paused = round(state);
+  assert.equal(paused.state.choice.target, 2);
+  const resolved = choose(paused.state, 43);
+  assert.deepEqual(resolved.events.filter(event => ['control', 'phase', 'card', 'damage'].includes(event.type))
+    .map(({type}) => type), ['control', 'phase', 'card', 'damage']);
+  assert.equal(resolved.state.players[2].hp, 9);
+});
+
 test('target selection names the sole living opponent without consuming a die', () => {
   for (const [card, effect] of [['freeze', 'freeze'], ['control', 'choice'], ['pilfer', 'damage'], ['missile', 'damage']]) {
     const fixture = scenario([0, 48, 6], {0: card, 41: 'blank'}, [3]);

@@ -139,7 +139,7 @@ test('a contested return shares the original cell through the placement choice',
   assert.deepEqual(placement.motion.map(({player, from, to}) => [player, from, to]), [[0,0,8]]);
 });
 
-test('Cluster Bomb staggers its dice, reveals them together, and highlights the matching targets', () => {
+test('Cluster Bomb reveals the attacker’s roll before opponents roll and highlights the matching targets', () => {
   const state = setup({0:'cluster'}, [0, 6, 42, 48], [3, 4, 1, 5]);
   const first = commit(state, 0);
   const second = commit(first.state, 1);
@@ -147,17 +147,36 @@ test('Cluster Bomb staggers its dice, reveals them together, and highlights the 
   const randomValues = [.6, .1, .95, .2];
   const frames = framesFor(third.state, commit(third.state, 3), () => randomValues.shift());
   const attack = frames.filter(frame => frame.card === 'cluster');
-  const roll = attack.find(frame => frame.kind === 'dice');
-  const settled = attack.find(frame => frame.kind === 'dice-result');
-  assert.ok(attack.every(frame => frame.statement === 'Attacks with Cluster Bomb!' && frame.actor === 0));
-  assert.deepEqual(roll.dice.map(die => die.value), [null, null, null, null]);
-  assert.deepEqual(roll.dice.map(die => die.delay), [250, 0, 425, 50]);
-  assert.equal(roll.duration, 1125);
-  assert.equal(attack[attack.indexOf(roll) + 1], settled);
+  const [reveal, attacker, opponents, settled] = attack;
+  assert.deepEqual(attack.slice(0, 4).map(frame => frame.kind), ['card', 'dice', 'dice', 'dice-result']);
+  assert.ok(attack.every(frame => frame.actor === 0));
+  assert.equal(reveal.statement, 'Attacks with Cluster Bomb!');
+  assert.equal(attacker.statement, reveal.statement);
+  assert.deepEqual(attacker.dice, [{player:0, value:null, delay:0}]);
+  assert.equal(attacker.duration, 700);
+  assert.equal(opponents.statement, 'Players who rolled odd are hit');
+  assert.equal(settled.statement, opponents.statement);
+  assert.deepEqual(opponents.dice[0], {player:0, value:3, held:true, reference:true});
+  assert.deepEqual(opponents.dice.slice(1).map(({player, value, delay}) => [player, value, delay]),
+    [[1,null,0], [2,null,425], [3,null,50]]);
+  assert.equal(opponents.duration, 1125);
   assert.deepEqual(settled.dice.filter(die => die.reference).map(die => [die.player, die.value]), [[0,3]]);
   assert.deepEqual(settled.dice.filter(die => die.marked).map(die => [die.player, die.value]), [[2,1], [3,5]]);
   assert.deepEqual(settled.view.players.map(player => player.hp), [10, 10, 10, 10]);
   assert.deepEqual(attack.find(frame => frame.kind === 'effect').affected, [42, 48]);
+});
+
+test('a frozen player’s Mine stays visible in playback until it detonates', () => {
+  const state = setup({0:'freeze', 48:'mine'}, [0, 48]);
+  const first = commit(state, 0);
+  const frames = framesFor(first.state, commit(first.state, 1));
+  const freeze = frames.find(frame => frame.kind === 'result' && frame.card === 'freeze');
+  const trigger = frames.find(frame => frame.kind === 'card' && frame.card === 'mine');
+  const damage = frames.find(frame => frame.kind === 'result' && frame.card === 'mine');
+  assert.equal(freeze.view.board[48], 'mine');
+  assert.equal(trigger.view.board[48], null);
+  assert.equal(trigger.view.players[1].hp, 10);
+  assert.equal(damage.view.players[1].hp, 9);
 });
 
 test('game speed scales every playback beat while preserving the events and board views', () => {
@@ -171,10 +190,13 @@ test('game speed scales every playback beat while preserving the events and boar
     return buildPlayback(...args, timeScale, () => randomValues.shift());
   };
   const fastFrames = atSpeed(1);
+  assert.equal(fastFrames.find(frame => frame.kind === 'dice-result' && frame.card === 'cluster').statement,
+    'Players who rolled even are hit');
   for (const timeScale of Object.values(GAME_SPEEDS)) {
     assert.deepEqual(atSpeed(timeScale), fastFrames.map(frame => ({
       ...frame, duration: frame.duration * timeScale,
-      ...(frame.kind === 'dice' && {dice: frame.dice.map(die => ({...die, delay: die.delay * timeScale}))}),
+      ...(frame.kind === 'dice' && {dice: frame.dice.map(die => die.value === null
+        ? {...die, delay: die.delay * timeScale} : die)}),
     })));
   }
 });

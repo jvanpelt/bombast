@@ -25,7 +25,7 @@ const menuButton = (disabled = false) => `<button data-action="menu" aria-haspop
   ${disabled ? 'disabled' : ''}>Menu</button>`;
 const setupModes = {
   multi: ['Multiplayer', '<g opacity=".6"><circle cx="6" cy="9" r="3.6"/><circle cx="26" cy="9" r="3.6"/><path d="M0 23v-3a6 6 0 1 1 12 0v3Zm20 0v-3a6 6 0 1 1 12 0v3Z"/></g><circle cx="16" cy="8" r="4.5"/><path d="M8 26v-4a8 8 0 0 1 16 0v4Z"/>'],
-  solo: ['One Player', '<circle cx="16" cy="9" r="5"/><path d="M7 25v-2a9 9 0 0 1 18 0v2Z"/>'],
+  solo: ['Vs Computer', '<circle cx="16" cy="9" r="5"/><path d="M7 25v-2a9 9 0 0 1 18 0v2Z"/>'],
   pass: ['Pass &amp; Play', '<circle cx="6" cy="10" r="3"/><circle cx="26" cy="10" r="3"/><path d="M1 23v-2.5a5 5 0 0 1 10 0V23Zm20 0v-2.5a5 5 0 0 1 10 0V23Z"/><rect x="12" y="6" width="8" height="16" rx="1.7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M15 19h2" stroke="currentColor" stroke-linecap="round"/>'],
 };
 
@@ -150,7 +150,7 @@ class BombastApp extends HTMLElement {
         const notice = this.screen.querySelector('.home-notice');
         notice.textContent = '';
         try { saveBotLevel(this.botLevel); }
-        catch { notice.textContent = 'This browser could not remember your AI difficulty.'; }
+        catch { notice.textContent = 'This browser could not remember your computer player difficulty.'; }
       } else if (event.target.name === 'game-speed') {
         this.gameSpeed = event.target.value;
         this.speedFeedback.textContent = '';
@@ -228,7 +228,7 @@ class BombastApp extends HTMLElement {
           </label>`).join('')}</div>
         </fieldset>
         <fieldset class="setup-difficulty">
-          <legend>AI difficulty</legend>
+          <legend>Computer player difficulty</legend>
           <div class="setup-choices">${Object.entries({...BOT_LEVELS, mixed: 'Mixed'}).map(([level, label]) => `<label>
             <input class="sr-only" type="radio" name="bot-level" value="${level}" ${level === this.botLevel ? 'checked' : ''}>
             <span>${label}</span>
@@ -250,11 +250,16 @@ class BombastApp extends HTMLElement {
     const setup = this.screen.querySelector('.home-setup');
     const mode = setup.querySelector('[name="setup-mode"]:checked').value;
     const multiplayer = mode === 'multi';
+    const solo = mode === 'solo';
     const count = setup.querySelector('.setup-count');
     count.hidden = count.disabled = multiplayer;
+    count.querySelector('legend').textContent = solo ? 'Computer players' : 'Total players';
+    for (const input of count.querySelectorAll('input')) {
+      input.nextElementSibling.textContent = Number(input.value) - (solo ? 1 : 0);
+    }
     const singleOpponent = count.querySelector(':checked').value === '2';
     const difficulty = setup.querySelector('.setup-difficulty');
-    difficulty.hidden = difficulty.disabled = mode !== 'solo';
+    difficulty.hidden = difficulty.disabled = !solo;
     difficulty.querySelector('[value="mixed"]').disabled = singleOpponent;
     const level = singleOpponent && this.botLevel === 'mixed' ? DEFAULT_BOT_LEVEL : this.botLevel;
     difficulty.querySelector(`[value="${level}"]`).checked = true;

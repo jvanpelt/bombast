@@ -29,7 +29,7 @@ export function describeEvent(event, players) {
     case 'control': return `${who} moved ${target} to ${coordinates(event.to)}.`;
     case 'control-stay': return `${target} had no available neighboring card.`;
     case 'disarm': return `${who} disarmed ${target}.`;
-    case 'freeze': return event.effective ? `${who} froze ${target}.` : `Freeze had no effect on ${target}.`;
+    case 'freeze': return event.effective ? `${who} froze ${target}.${event.preservesMine ? ' The Mine stays.' : ''}` : `Freeze had no effect on ${target}.`;
     case 'skip': return `${who} skipped ${card} while frozen.`;
     case 'portal': return `${who} portaled to ${coordinates(event.to)}.`;
     case 'portal-stay': return `${who} stayed on the entry portal. All exits were occupied or used.`;

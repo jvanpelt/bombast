@@ -38,7 +38,6 @@
 - [ ] Prototype a circular blast that expands from the weapon tile inside a fixed mask shaped like the damage area.
 - [ ] Add more card-action animations so effects are easier to follow on the board.
 - [ ] Revisit how to show weapon reach during move selection. One option is a faint damage-area preview for the selected card.
-- [ ] For Cluster Bomb, show the attacker’s die roll, then the opponents’ rolls.
 
 ## Preferences
 
