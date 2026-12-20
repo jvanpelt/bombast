@@ -24,9 +24,9 @@ const brandMark = `<svg viewBox="20 18 132 125" role="img" aria-label="Bombast!"
 const menuButton = (disabled = false) => `<button data-action="menu" aria-haspopup="dialog" aria-controls="game-menu"
   ${disabled ? 'disabled' : ''}>Menu</button>`;
 const setupModes = {
+  multi: ['Multiplayer', '<g opacity=".6"><circle cx="6" cy="9" r="3.6"/><circle cx="26" cy="9" r="3.6"/><path d="M0 23v-3a6 6 0 1 1 12 0v3Zm20 0v-3a6 6 0 1 1 12 0v3Z"/></g><circle cx="16" cy="8" r="4.5"/><path d="M8 26v-4a8 8 0 0 1 16 0v4Z"/>'],
   solo: ['One Player', '<circle cx="16" cy="9" r="5"/><path d="M7 25v-2a9 9 0 0 1 18 0v2Z"/>'],
   pass: ['Pass &amp; Play', '<circle cx="6" cy="10" r="3"/><circle cx="26" cy="10" r="3"/><path d="M1 23v-2.5a5 5 0 0 1 10 0V23Zm20 0v-2.5a5 5 0 0 1 10 0V23Z"/><rect x="12" y="6" width="8" height="16" rx="1.7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M15 19h2" stroke="currentColor" stroke-linecap="round"/>'],
-  multi: ['Multiplayer', '<g opacity=".6"><circle cx="6" cy="9" r="3.6"/><circle cx="26" cy="9" r="3.6"/><path d="M0 23v-3a6 6 0 1 1 12 0v3Zm20 0v-3a6 6 0 1 1 12 0v3Z"/></g><circle cx="16" cy="8" r="4.5"/><path d="M8 26v-4a8 8 0 0 1 16 0v4Z"/>'],
 };
 
 class BombastApp extends HTMLElement {
@@ -206,7 +206,8 @@ class BombastApp extends HTMLElement {
       </form></main>`;
       return;
     }
-    const modes = MULTIPLAYER ? Object.entries(setupModes) : Object.entries(setupModes).slice(0, 2);
+    const modes = Object.entries(setupModes).filter(([mode]) => MULTIPLAYER || mode !== 'multi');
+    const defaultMode = MULTIPLAYER ? 'multi' : 'solo';
     this.screen.innerHTML = `<main class="home home-setup-page">
       <div class="brand">
         <h1>${brandMark}</h1>
@@ -215,7 +216,7 @@ class BombastApp extends HTMLElement {
         <fieldset>
           <legend>Mode</legend>
           <div class="setup-choices setup-modes">${modes.map(([mode, [label, art]]) => `<label>
-            <input class="sr-only" type="radio" name="setup-mode" value="${mode}" ${mode === 'solo' ? 'checked' : ''}>
+            <input class="sr-only" type="radio" name="setup-mode" value="${mode}" ${mode === defaultMode ? 'checked' : ''}>
             <span><svg viewBox="0 0 32 30" aria-hidden="true" fill="currentColor">${art}</svg>${label}</span>
           </label>`).join('')}</div>
         </fieldset>
@@ -235,13 +236,14 @@ class BombastApp extends HTMLElement {
         </fieldset>
         <button class="primary" data-action="start">Start game</button>
         <div class="home-secondary-actions">
-          <button data-action="tutorial">How to play</button>
-          <button data-action="resume">Resume last game</button>
           ${MULTIPLAYER ? '<button data-action="open-join">Join multiplayer game</button>' : ''}
+          <button data-action="resume">Resume last game</button>
+          <button data-action="tutorial">How to play</button>
         </div>
         <p class="home-notice" role="status"></p>
       </div>
     </main>`;
+    this.updateHomeSetup();
   }
 
   updateHomeSetup() {
